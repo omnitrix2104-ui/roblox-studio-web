@@ -191,11 +191,16 @@
         <div class="ribbon-group">
           <div class="ribbon-buttons">
             <button class="action-btn" id="btn-toggle-grid"><span># Stud Grid</span></button>
-            <button class="action-btn" id="btn-cam-front"><span>Front Cam</span></button>
-            <button class="action-btn" id="btn-cam-side"><span>Side Cam</span></button>
-            <button class="action-btn" id="btn-cam-top"><span>Top Cam</span></button>
+            <button class="action-btn" data-cam="hero"><span>🎥 3/4 Hero</span></button>
+            <button class="action-btn" data-cam="closeup"><span>🤳 Close-Up</span></button>
+            <button class="action-btn" data-cam="low"><span>📐 Low Angle</span></button>
+            <button class="action-btn" data-cam="ots"><span>🗣 Over-Shoulder</span></button>
+            <button class="action-btn" data-cam="side"><span>➡ Side</span></button>
+            <button class="action-btn" data-cam="top"><span>⬇ Top-Down</span></button>
+            <button class="action-btn" data-cam="citywide"><span>🏙 City Wide</span></button>
+            <button class="action-btn" data-cam="dutch"><span>⚡ Action Tilt</span></button>
           </div>
-          <div class="group-label">Camera Views</div>
+          <div class="group-label">Shorts Camera Angles (Frames Selected Object)</div>
         </div>
       </div>
     </header>
@@ -257,6 +262,23 @@
               <div class="shorts-label">9:16 SHORTS CAMERA (1080×1920)</div>
               <div class="shorts-safe-bottom">TikTok / Shorts UI Safe Zone</div>
             </div>
+          </div>
+
+          <!-- Top-left Quick Camera Angles Bar -->
+          <div class="cam-quick-bar" id="cam-quick-bar">
+            <span class="cam-bar-title">📷 Angles:</span>
+            <button class="cam-pill active" data-cam="hero" title="3/4 Hero View (1)">Hero</button>
+            <button class="cam-pill" data-cam="closeup" title="Face Close-Up (2)">Close-Up</button>
+            <button class="cam-pill" data-cam="low" title="Dramatic Low Angle (3)">Low</button>
+            <button class="cam-pill" data-cam="ots" title="Over-The-Shoulder (4)">OTS</button>
+            <button class="cam-pill" data-cam="side" title="Side Profile (5)">Side</button>
+            <button class="cam-pill" data-cam="top" title="Top-Down Bird's Eye (6)">Top</button>
+            <button class="cam-pill" data-cam="citywide" title="Wide City Shot (7)">City Wide</button>
+            <button class="cam-pill" data-cam="dutch" title="Action Dutch Tilt (8)">Tilt</button>
+            <label class="cam-fov-label" title="Camera Field of View">
+              FOV <input type="range" id="cam-fov-slider" min="30" max="95" value="60" />
+              <span id="cam-fov-val">60°</span>
+            </label>
           </div>
 
           <!-- Top-right Viewport HUD -->

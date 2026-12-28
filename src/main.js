@@ -625,25 +625,76 @@ document.querySelectorAll('[data-sky]').forEach((btn) => {
   };
 });
 
+// --- Cinematic Shorts Camera Angles & FOV ---
+let camTransition = null;
+
+function getFocusCenter() {
+  if (selectedObject) {
+    const box = new THREE.Box3().setFromObject(selectedObject);
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    return center;
+  }
+  return new THREE.Vector3(0, 3, 2);
+}
+
+function setCameraAngle(angleName) {
+  const c = getFocusCenter();
+  const presets = {
+    hero:     { offset: [12, 8, 16],   fov: 60, roll: 0 },
+    closeup:  { offset: [0, 1.4, 5.5], fov: 45, roll: 0 },
+    low:      { offset: [4, -1.2, 8],  fov: 70, roll: 0 },
+    ots:      { offset: [3.2, 2.2, -5.5], fov: 55, roll: 0 },
+    side:     { offset: [14, 1.5, 0],  fov: 55, roll: 0 },
+    top:      { offset: [0, 26, 0.05], fov: 60, roll: 0 },
+    citywide: { offset: [38, 28, 48],  fov: 65, roll: 0 },
+    dutch:    { offset: [7, 2.5, 9],   fov: 75, roll: 0.22 }
+  };
+  const p = presets[angleName] || presets.hero;
+  const targetPos = angleName === 'citywide'
+    ? new THREE.Vector3(0, 4, 0)
+    : c.clone();
+  const camPos = targetPos.clone().add(new THREE.Vector3(...p.offset));
+  if (camPos.y < 0.8) camPos.y = 0.8;
+
+  camTransition = {
+    startPos: camera.position.clone(),
+    endPos: camPos,
+    startTarget: orbit.target.clone(),
+    endTarget: targetPos,
+    startFov: camera.fov,
+    endFov: p.fov,
+    startRoll: camera.rotation.z,
+    endRoll: p.roll,
+    progress: 0
+  };
+
+  document.querySelectorAll('.cam-pill').forEach((b) => {
+    b.classList.toggle('active', b.dataset.cam === angleName);
+  });
+  const fovSlider = document.getElementById('cam-fov-slider');
+  const fovVal = document.getElementById('cam-fov-val');
+  if (fovSlider && fovVal) {
+    fovSlider.value = String(p.fov);
+    fovVal.textContent = `${p.fov}°`;
+  }
+}
+
+document.querySelectorAll('[data-cam]').forEach((btn) => {
+  btn.onclick = () => setCameraAngle(btn.dataset.cam);
+});
+
+document.getElementById('cam-fov-slider').oninput = (e) => {
+  const fov = Number(e.target.value);
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  document.getElementById('cam-fov-val').textContent = `${fov}°`;
+};
+
 document.getElementById('btn-toggle-grid').onclick = () => {
   gridHelper.visible = !gridHelper.visible;
 };
-document.getElementById('btn-reset-cam').onclick = () => {
-  camera.position.set(16, 12, 20);
-  orbit.target.set(0, 2.5, 0);
-};
-document.getElementById('btn-cam-front').onclick = () => {
-  camera.position.set(0, 4, 18);
-  orbit.target.set(0, 2.5, 0);
-};
-document.getElementById('btn-cam-side').onclick = () => {
-  camera.position.set(18, 4, 0);
-  orbit.target.set(0, 2.5, 0);
-};
-document.getElementById('btn-cam-top').onclick = () => {
-  camera.position.set(0, 28, 0.01);
-  orbit.target.set(0, 0, 0);
-};
+document.getElementById('btn-reset-cam').onclick = () => setCameraAngle('hero');
 
 document.getElementById('btn-duplicate').onclick = duplicateSelected;
 document.getElementById('btn-delete').onclick = () => deleteObject(selectedObject);
@@ -748,6 +799,9 @@ window.addEventListener('keydown', (e) => {
   } else if (k === ' ') {
     e.preventDefault();
     togglePlay();
+  } else {
+    const camKeys = { '1': 'hero', '2': 'closeup', '3': 'low', '4': 'ots', '5': 'side', '6': 'top', '7': 'citywide', '8': 'dutch' };
+    if (camKeys[k]) setCameraAngle(camKeys[k]);
   }
 });
 
@@ -805,7 +859,23 @@ function animate(now) {
     if (selectedObject) selectionBox.update();
   }
 
-  orbit.update();
+  if (camTransition) {
+    camTransition.progress = Math.min(1, camTransition.progress + dt * 3.5);
+    const t = camTransition.progress;
+    const ease = t * t * (3 - 2 * t);
+    camera.position.lerpVectors(camTransition.startPos, camTransition.endPos, ease);
+    orbit.target.lerpVectors(camTransition.startTarget, camTransition.endTarget, ease);
+    camera.fov = THREE.MathUtils.lerp(camTransition.startFov, camTransition.endFov, ease);
+    camera.updateProjectionMatrix();
+    orbit.update();
+    if (camTransition.endRoll !== 0 || camTransition.startRoll !== 0) {
+      camera.rotation.z = THREE.MathUtils.lerp(camTransition.startRoll, camTransition.endRoll, ease);
+    }
+    if (t >= 1) camTransition = null;
+  } else {
+    orbit.update();
+  }
+
   renderer.render(scene, camera);
 }
 requestAnimationFrame(animate);

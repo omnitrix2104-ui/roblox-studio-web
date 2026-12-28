@@ -417,6 +417,59 @@ html, body, #app {
   justify-content: center;
 }
 
+.cam-quick-bar {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  background: rgba(20, 20, 20, 0.82);
+  border: 1px solid #3c3c3c;
+  border-radius: 5px;
+  padding: 4px 7px;
+  z-index: 5;
+  max-width: calc(100% - 240px);
+}
+.cam-bar-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: #ccc;
+  margin-right: 2px;
+}
+.cam-pill {
+  background: #2f2f2f;
+  color: #e5e5e5;
+  border: 1px solid #484848;
+  border-radius: 3px;
+  padding: 2px 6px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.cam-pill:hover {
+  background: #3f3f3f;
+  border-color: var(--accent-blue);
+}
+.cam-pill.active {
+  background: var(--accent-blue);
+  border-color: #66ccff;
+  color: #fff;
+  font-weight: 600;
+}
+.cam-fov-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: #bbb;
+  margin-left: 4px;
+}
+.cam-fov-label input {
+  width: 56px;
+  accent-color: var(--accent-blue);
+}
+
 .viewport-hud {
   position: absolute;
   top: 8px;
