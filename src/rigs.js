@@ -269,70 +269,81 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
 }
 
 // Evaluates built-in Roblox R6 animations at time t (seconds)
-export function applyR6PresetAnimation(rig, t) {
+export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
   if (!rig?.userData?.isR6Rig) return;
   const anim = rig.userData.activeAnim || 'idle';
   const { Head, Torso, LeftArm, RightArm, LeftLeg, RightLeg } = rig.userData.limbs;
+  const canMove = (limb) => !skipLimbs || !skipLimbs.has(limb.uuid);
 
-  Head.rotation.set(0, 0, 0);
-  Torso.rotation.set(0, 0, 0);
-  Torso.position.y = 3;
-  LeftArm.rotation.set(0, 0, 0);
-  RightArm.rotation.set(0, 0, 0);
-  LeftLeg.rotation.set(0, 0, 0);
-  RightLeg.rotation.set(0, 0, 0);
+  if (canMove(Head)) Head.rotation.set(0, 0, 0);
+  if (canMove(Torso)) {
+    Torso.rotation.set(0, 0, 0);
+    Torso.position.y = 3;
+  }
+  if (canMove(LeftArm)) LeftArm.rotation.set(0, 0, 0);
+  if (canMove(RightArm)) RightArm.rotation.set(0, 0, 0);
+  if (canMove(LeftLeg)) LeftLeg.rotation.set(0, 0, 0);
+  if (canMove(RightLeg)) RightLeg.rotation.set(0, 0, 0);
 
   if (anim === 'idle') {
     const breathe = Math.sin(t * 2.2) * 0.04;
-    LeftArm.rotation.z = -0.05 - breathe;
-    RightArm.rotation.z = 0.05 + breathe;
-    Head.rotation.y = Math.sin(t * 0.9) * 0.08;
+    if (canMove(LeftArm)) LeftArm.rotation.z = -0.05 - breathe;
+    if (canMove(RightArm)) RightArm.rotation.z = 0.05 + breathe;
+    if (canMove(Head)) Head.rotation.y = Math.sin(t * 0.9) * 0.08;
   } else if (anim === 'walk') {
     const s = Math.sin(t * 7);
-    LeftLeg.rotation.x = s * 0.65;
-    RightLeg.rotation.x = -s * 0.65;
-    LeftArm.rotation.x = -s * 0.55;
-    RightArm.rotation.x = s * 0.55;
-    Torso.position.y = 3 + Math.abs(Math.cos(t * 7)) * 0.12;
+    if (canMove(LeftLeg)) LeftLeg.rotation.x = s * 0.65;
+    if (canMove(RightLeg)) RightLeg.rotation.x = -s * 0.65;
+    if (canMove(LeftArm)) LeftArm.rotation.x = -s * 0.55;
+    if (canMove(RightArm)) RightArm.rotation.x = s * 0.55;
+    if (canMove(Torso)) Torso.position.y = 3 + Math.abs(Math.cos(t * 7)) * 0.12;
   } else if (anim === 'run') {
     const s = Math.sin(t * 12);
-    LeftLeg.rotation.x = s * 1.05;
-    RightLeg.rotation.x = -s * 1.05;
-    LeftArm.rotation.x = -s * 0.95;
-    RightArm.rotation.x = s * 0.95;
-    Torso.rotation.x = 0.15;
-    Torso.position.y = 3 + Math.abs(Math.cos(t * 12)) * 0.22;
+    if (canMove(LeftLeg)) LeftLeg.rotation.x = s * 1.05;
+    if (canMove(RightLeg)) RightLeg.rotation.x = -s * 1.05;
+    if (canMove(LeftArm)) LeftArm.rotation.x = -s * 0.95;
+    if (canMove(RightArm)) RightArm.rotation.x = s * 0.95;
+    if (canMove(Torso)) {
+      Torso.rotation.x = 0.15;
+      Torso.position.y = 3 + Math.abs(Math.cos(t * 12)) * 0.22;
+    }
   } else if (anim === 'jump') {
     const hop = Math.abs(Math.sin(t * 4));
-    Torso.position.y = 3 + hop * 1.2;
-    Head.position.y = 4.6 + hop * 1.2;
-    LeftArm.rotation.x = -2.4 * hop;
-    RightArm.rotation.x = -2.4 * hop;
-    LeftLeg.rotation.x = 0.35 * hop;
-    RightLeg.rotation.x = -0.25 * hop;
+    if (canMove(Torso)) Torso.position.y = 3 + hop * 1.2;
+    if (canMove(Head)) Head.position.y = 4.6 + hop * 1.2;
+    if (canMove(LeftArm)) LeftArm.rotation.x = -2.4 * hop;
+    if (canMove(RightArm)) RightArm.rotation.x = -2.4 * hop;
+    if (canMove(LeftLeg)) LeftLeg.rotation.x = 0.35 * hop;
+    if (canMove(RightLeg)) RightLeg.rotation.x = -0.25 * hop;
   } else if (anim === 'wave') {
-    RightArm.rotation.z = 2.6;
-    RightArm.rotation.x = Math.sin(t * 8) * 0.35;
-    Head.rotation.z = 0.12;
+    if (canMove(RightArm)) {
+      RightArm.rotation.z = 2.6;
+      RightArm.rotation.x = Math.sin(t * 8) * 0.35;
+    }
+    if (canMove(Head)) Head.rotation.z = 0.12;
   } else if (anim === 'dance') {
     const beat = Math.sin(t * 8);
-    Torso.rotation.y = beat * 0.35;
-    Torso.position.y = 3 + Math.abs(beat) * 0.25;
-    LeftArm.rotation.z = -1.2 + beat * 0.6;
-    RightArm.rotation.z = 1.2 + beat * 0.6;
-    LeftLeg.rotation.x = beat * 0.4;
-    RightLeg.rotation.x = -beat * 0.4;
+    if (canMove(Torso)) {
+      Torso.rotation.y = beat * 0.35;
+      Torso.position.y = 3 + Math.abs(beat) * 0.25;
+    }
+    if (canMove(LeftArm)) LeftArm.rotation.z = -1.2 + beat * 0.6;
+    if (canMove(RightArm)) RightArm.rotation.z = 1.2 + beat * 0.6;
+    if (canMove(LeftLeg)) LeftLeg.rotation.x = beat * 0.4;
+    if (canMove(RightLeg)) RightLeg.rotation.x = -beat * 0.4;
   } else if (anim === 'ragdoll') {
-    Torso.rotation.x = 1.45;
-    Torso.position.y = 0.8;
-    Head.position.y = 1.2;
-    LeftArm.rotation.z = -1.2;
-    RightArm.rotation.z = 1.1;
-    LeftLeg.rotation.x = 1.3;
-    RightLeg.rotation.x = 1.5;
+    if (canMove(Torso)) {
+      Torso.rotation.x = 1.45;
+      Torso.position.y = 0.8;
+    }
+    if (canMove(Head)) Head.position.y = 1.2;
+    if (canMove(LeftArm)) LeftArm.rotation.z = -1.2;
+    if (canMove(RightArm)) RightArm.rotation.z = 1.1;
+    if (canMove(LeftLeg)) LeftLeg.rotation.x = 1.3;
+    if (canMove(RightLeg)) RightLeg.rotation.x = 1.5;
   }
 
-  if (anim !== 'jump' && anim !== 'ragdoll') {
+  if (anim !== 'jump' && anim !== 'ragdoll' && canMove(Head)) {
     Head.position.y = 4.6 + (Torso.position.y - 3);
   }
 }

@@ -1,32 +1,121 @@
 import * as THREE from 'three';
 
+export const EASING_MODES = ['linear', 'ease-in', 'ease-out', 'hold'];
+
+export function applyEasing(alpha, easing = 'linear') {
+  const t = Math.max(0, Math.min(1, alpha));
+  if (easing === 'hold') return 0;
+  if (easing === 'ease-in') return t * t;
+  if (easing === 'ease-out') return 1 - (1 - t) * (1 - t);
+  return t; // linear
+}
+
 export class KeyframeAnimator {
   constructor() {
-    // Map<object.uuid, Array<{ time: number, pos: THREE.Vector3, quat: THREE.Quaternion, scale: THREE.Vector3 }>>
+    // Map<object.uuid, Array<Keyframe>>
+    // Keyframe: {
+    //   time: number,
+    //   pos: THREE.Vector3,
+    //   quat: THREE.Quaternion,
+    //   scale: THREE.Vector3,
+    //   easing: 'linear' | 'ease-in' | 'ease-out' | 'hold',
+    //   animState: string | null,
+    //   visible: boolean
+    // }
     this.tracks = new Map();
     this.objectMap = new Map();
-    this.duration = 5.0;
+    this.duration = 30.0;
   }
 
-  addKeyframe(obj, time) {
-    if (!obj) return;
+  setDuration(seconds) {
+    const val = Math.max(1, Math.min(600, Number(seconds) || 30));
+    this.duration = Number(val.toFixed(2));
+    return this.duration;
+  }
+
+  hasTrack(obj) {
+    if (!obj) return false;
+    const list = this.tracks.get(obj.uuid);
+    return !!(list && list.length > 0);
+  }
+
+  addKeyframe(obj, time, options = {}) {
+    if (!obj) return null;
     this.objectMap.set(obj.uuid, obj);
     const list = this.tracks.get(obj.uuid) || [];
-    const t = Number(time.toFixed(2));
+    const t = Number(Math.max(0, Math.min(this.duration, time)).toFixed(2));
     const existingIdx = list.findIndex((k) => Math.abs(k.time - t) < 0.03);
+    const prevEasing = existingIdx >= 0 ? list[existingIdx].easing : 'linear';
+    const easing = EASING_MODES.includes(options.easing) ? options.easing : prevEasing;
+    const animState = obj.userData?.isR6Rig
+      ? (options.animState ?? obj.userData.activeAnim ?? 'idle')
+      : (options.animState ?? null);
+    const visible = options.visible !== undefined ? Boolean(options.visible) : Boolean(obj.visible);
+
     const key = {
       time: t,
       pos: obj.position.clone(),
       quat: obj.quaternion.clone(),
-      scale: obj.scale.clone()
+      scale: obj.scale.clone(),
+      easing,
+      animState,
+      visible
     };
+
+    let resultIndex;
     if (existingIdx >= 0) {
       list[existingIdx] = key;
+      resultIndex = existingIdx;
     } else {
       list.push(key);
       list.sort((a, b) => a.time - b.time);
+      resultIndex = list.indexOf(key);
     }
     this.tracks.set(obj.uuid, list);
+    return { key, index: resultIndex };
+  }
+
+  updateKeyframe(obj, index, patch = {}) {
+    if (!obj) return null;
+    const list = this.tracks.get(obj.uuid);
+    if (!list || !list[index]) return null;
+    const key = list[index];
+
+    if (patch.easing && EASING_MODES.includes(patch.easing)) {
+      key.easing = patch.easing;
+    }
+    if (patch.visible !== undefined) {
+      key.visible = Boolean(patch.visible);
+    }
+    if (patch.animState !== undefined && obj.userData?.isR6Rig) {
+      key.animState = patch.animState;
+    }
+    if (patch.time !== undefined) {
+      key.time = Number(Math.max(0, Math.min(this.duration, Number(patch.time) || 0)).toFixed(2));
+      list.sort((a, b) => a.time - b.time);
+      return list.indexOf(key);
+    }
+    return index;
+  }
+
+  deleteKeyframe(obj, index) {
+    if (!obj) return false;
+    const list = this.tracks.get(obj.uuid);
+    if (!list || index < 0 || index >= list.length) return false;
+    list.splice(index, 1);
+    if (list.length === 0) {
+      this.tracks.delete(obj.uuid);
+    }
+    return true;
+  }
+
+  deleteKeyframeAt(obj, time) {
+    if (!obj) return false;
+    const list = this.tracks.get(obj.uuid);
+    if (!list) return false;
+    const idx = list.findIndex((k) => Math.abs(k.time - time) < 0.03);
+    if (idx < 0) return false;
+    return this.deleteKeyframe(obj, idx);
   }
 
   getKeyframesFor(obj) {
@@ -39,15 +128,31 @@ export class KeyframeAnimator {
     this.tracks.delete(obj.uuid);
   }
 
+  clearAll() {
+    this.tracks.clear();
+    this.objectMap.clear();
+  }
+
+  removeObject(obj) {
+    if (!obj) return;
+    this.tracks.delete(obj.uuid);
+    this.objectMap.delete(obj.uuid);
+  }
+
   evaluate(time) {
     for (const [uuid, keys] of this.tracks.entries()) {
       const obj = this.objectMap.get(uuid);
       if (!obj || keys.length === 0) continue;
 
       if (keys.length === 1 || time <= keys[0].time) {
-        obj.position.copy(keys[0].pos);
-        obj.quaternion.copy(keys[0].quat);
-        obj.scale.copy(keys[0].scale);
+        const k = keys[0];
+        obj.position.copy(k.pos);
+        obj.quaternion.copy(k.quat);
+        obj.scale.copy(k.scale);
+        obj.visible = k.visible !== undefined ? k.visible : true;
+        if (obj.userData?.isR6Rig && k.animState) {
+          obj.userData.activeAnim = k.animState;
+        }
         continue;
       }
 
@@ -56,6 +161,10 @@ export class KeyframeAnimator {
         obj.position.copy(last.pos);
         obj.quaternion.copy(last.quat);
         obj.scale.copy(last.scale);
+        obj.visible = last.visible !== undefined ? last.visible : true;
+        if (obj.userData?.isR6Rig && last.animState) {
+          obj.userData.activeAnim = last.animState;
+        }
         continue;
       }
 
@@ -66,14 +175,86 @@ export class KeyframeAnimator {
         if (time >= k0.time && time <= k1.time) {
           const span = Math.max(0.0001, k1.time - k0.time);
           const alpha = (time - k0.time) / span;
-          // Smoothstep easing for clean Roblox-style interpolation
-          const smooth = alpha * alpha * (3 - 2 * alpha);
-          obj.position.lerpVectors(k0.pos, k1.pos, smooth);
-          obj.quaternion.slerpQuaternions(k0.quat, k1.quat, smooth);
-          obj.scale.lerpVectors(k0.scale, k1.scale, smooth);
+          const easing = k0.easing || 'linear';
+
+          if (easing === 'hold') {
+            // Strictly hold k0 until reaching k1
+            if (time >= k1.time - 0.0001) {
+              obj.position.copy(k1.pos);
+              obj.quaternion.copy(k1.quat);
+              obj.scale.copy(k1.scale);
+            } else {
+              obj.position.copy(k0.pos);
+              obj.quaternion.copy(k0.quat);
+              obj.scale.copy(k0.scale);
+            }
+          } else {
+            const eased = applyEasing(alpha, easing);
+            obj.position.lerpVectors(k0.pos, k1.pos, eased);
+            obj.quaternion.slerpQuaternions(k0.quat, k1.quat, eased);
+            obj.scale.lerpVectors(k0.scale, k1.scale, eased);
+          }
+
+          // Stepped discrete states: visibility & R6 animation state
+          const activeKey = time >= k1.time - 0.0001 ? k1 : k0;
+          obj.visible = activeKey.visible !== undefined ? activeKey.visible : true;
+          if (obj.userData?.isR6Rig && activeKey.animState) {
+            obj.userData.activeAnim = activeKey.animState;
+          }
           break;
         }
       }
+    }
+  }
+
+  serialize(getKeyForObject) {
+    const serializedTracks = [];
+    for (const [uuid, keys] of this.tracks.entries()) {
+      const obj = this.objectMap.get(uuid);
+      if (!obj || keys.length === 0) continue;
+      const targetRef = getKeyForObject(obj);
+      if (!targetRef) continue;
+      serializedTracks.push({
+        target: targetRef,
+        keys: keys.map((k) => ({
+          time: k.time,
+          pos: k.pos.toArray(),
+          quat: k.quat.toArray(),
+          scale: k.scale.toArray(),
+          easing: k.easing || 'linear',
+          animState: k.animState ?? null,
+          visible: k.visible !== undefined ? k.visible : true
+        }))
+      });
+    }
+    return {
+      duration: this.duration,
+      tracks: serializedTracks
+    };
+  }
+
+  deserialize(data, resolveObject) {
+    this.clearAll();
+    if (!data) return;
+    if (data.duration !== undefined) {
+      this.setDuration(data.duration);
+    }
+    const tracks = data.tracks || [];
+    for (const entry of tracks) {
+      const obj = resolveObject(entry.target);
+      if (!obj || !Array.isArray(entry.keys)) continue;
+      this.objectMap.set(obj.uuid, obj);
+      const list = entry.keys.map((k) => ({
+        time: Number(k.time) || 0,
+        pos: new THREE.Vector3().fromArray(k.pos || [0, 0, 0]),
+        quat: new THREE.Quaternion().fromArray(k.quat || [0, 0, 0, 1]),
+        scale: new THREE.Vector3().fromArray(k.scale || [1, 1, 1]),
+        easing: EASING_MODES.includes(k.easing) ? k.easing : 'linear',
+        animState: k.animState ?? null,
+        visible: k.visible !== undefined ? Boolean(k.visible) : true
+      }));
+      list.sort((a, b) => a.time - b.time);
+      this.tracks.set(obj.uuid, list);
     }
   }
 }

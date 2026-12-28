@@ -1,13 +1,64 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { BRICK_COLORS, createStudTexture, createTextBubbleTexture } from './textures.js';
+import { BRICK_COLORS, createStudTexture, createTextBubbleTexture, createSpawnDecalTexture, createSignTexture } from './textures.js';
 import { createRobloxPart, createRobloxMaterial, createTextBubble } from './parts.js';
 import { createR6Rig, applyR6PresetAnimation, setRigFace } from './rigs.js';
 import { spawnPresetKit } from './presets.js';
 import { buildPremadeCity } from './city.js';
 import { KeyframeAnimator } from './animator.js';
-import { ShortsVideoRecorder } from './recorder.js';
+import { ShotManager } from './shots.js';
+import { AudioTrackManager, AUDIO_TRACKS } from './audio.js';
+import { CaptionManager } from './captions.js';
+import { UndoManager } from './undo.js';
+import { ShortsVideoRecorder, selectBestRecorderMimeType } from './recorder.js';
+
+// --- Stable ID generator for Save/Load Place & Undo/Redo ---
+let stableIdCounter = 1;
+function ensurePlaceId(obj) {
+  if (!obj) return null;
+  if (!obj.userData) obj.userData = {};
+  if (!obj.userData.placeId) {
+    obj.userData.placeId = `obj_${stableIdCounter++}`;
+  }
+  return obj.userData.placeId;
+}
+
+function getRefForObject(obj) {
+  if (!obj) return null;
+  if (obj.userData?.isRobloxLimb && obj.userData?.parentRig) {
+    return { rootId: ensurePlaceId(obj.userData.parentRig), limbName: obj.name, childPath: null };
+  }
+  // Walk up to workspace child to build nested child path if needed
+  const path = [];
+  let cur = obj;
+  while (cur && cur.parent && cur.parent !== workspace) {
+    path.unshift(cur.name);
+    cur = cur.parent;
+  }
+  if (!cur || cur.parent !== workspace) return null;
+  return { rootId: ensurePlaceId(cur), limbName: null, childPath: path.length > 0 ? path : null };
+}
+
+function resolveObjectByRef(ref) {
+  if (!ref) return null;
+  const root = workspace.children.find((o) => o.userData?.placeId === ref.rootId)
+    || workspace.children.find((o) => o.name === ref.rootId);
+  if (!root) return null;
+  if (ref.limbName && root.userData?.limbs?.[ref.limbName]) {
+    return root.userData.limbs[ref.limbName];
+  }
+  if (Array.isArray(ref.childPath) && ref.childPath.length > 0) {
+    let cur = root;
+    for (const seg of ref.childPath) {
+      const next = cur.children.find((c) => c.name === seg);
+      if (!next) return null;
+      cur = next;
+    }
+    return cur;
+  }
+  return root;
+}
 
 // --- Scene & Renderer Setup ---
 const canvas = document.getElementById('studio-canvas');
@@ -77,7 +128,6 @@ const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.enableDamping = true;
 orbit.dampingFactor = 0.12;
 orbit.target.set(0, 2.5, 0);
-// Roblox Studio style: Right-click orbits, Middle-click pans
 orbit.mouseButtons = {
   LEFT: null,
   MIDDLE: THREE.MOUSE.PAN,
@@ -88,9 +138,57 @@ const transform = new TransformControls(camera, renderer.domElement);
 transform.setSpace('world');
 scene.add(transform.getHelper());
 
+// --- Core Systems ---
+const animator = new KeyframeAnimator();
+const shotMgr = new ShotManager();
+const audioMgr = new AudioTrackManager();
+const captionMgr = new CaptionManager();
+const undoMgr = new UndoManager(50);
+const recorder = new ShortsVideoRecorder(renderer, scene);
+
+// --- State ---
+let selectedObject = null;
+let selectedKeyIndex = -1;
+let lastFocusArea = 'viewport'; // 'viewport' | 'timeline'
+let currentTool = 'select';
+let studSnap = 1;
+let shortsMode = false;
+let isPlaying = false;
+let playTime = 0;
+let currentSky = 'day';
+let camTransition = null;
+let cameraMount = null; // { targetRef, label, localOffset, localLookAt }
+let activeShotId = null;
+let pendingAudioImportTrack = 'voice';
+let dragUndoSnapshot = null;
+
+// Show detected recording format spec in title bar
+const detectedSpec = selectBestRecorderMimeType();
+const specBadge = document.getElementById('rec-format-badge');
+if (specBadge) {
+  specBadge.textContent = `1080×1920 · 30fps · 14 Mbps · ${detectedSpec.ext.toUpperCase()}`;
+  specBadge.title = `Recording Format: ${detectedSpec.label}`;
+}
+
+// --- Selection Box ---
+const selectionBox = new THREE.BoxHelper(new THREE.Object3D(), 0x00a2ff);
+selectionBox.visible = false;
+scene.add(selectionBox);
+
 transform.addEventListener('dragging-changed', (e) => {
-  orbit.enabled = !e.value;
+  if (e.value) {
+    dragUndoSnapshot = captureSnapshot(false);
+    orbit.enabled = false;
+  } else {
+    if (!cameraMount) orbit.enabled = true;
+    if (dragUndoSnapshot) {
+      undoMgr.push(dragUndoSnapshot);
+      dragUndoSnapshot = null;
+      updateUndoButtons();
+    }
+  }
 });
+
 transform.addEventListener('objectChange', () => {
   if (selectedObject) {
     if (selectedObject.userData?.studSize) {
@@ -104,24 +202,341 @@ transform.addEventListener('objectChange', () => {
   }
 });
 
-// --- State ---
-let selectedObject = null;
-let currentTool = 'select';
-let studSnap = 1;
-let shortsMode = false;
-let isPlaying = false;
-let playTime = 0;
+// --- Camera Mount ("Camera From Here") & Reset Cam ---
+function updateMountHud() {
+  const hudMount = document.getElementById('hud-mount');
+  if (!hudMount) return;
+  if (cameraMount) {
+    hudMount.textContent = `📷 Mounted: ${cameraMount.label}`;
+    hudMount.classList.remove('hidden');
+  } else {
+    hudMount.classList.add('hidden');
+  }
+}
 
-const animator = new KeyframeAnimator();
-const recorder = new ShortsVideoRecorder(canvas);
+function updateShotHud(shot) {
+  const hudShot = document.getElementById('hud-shot');
+  if (!hudShot) return;
+  if (shot) {
+    hudShot.textContent = `🎬 ${shot.name}`;
+    hudShot.classList.remove('hidden');
+  } else {
+    hudShot.classList.add('hidden');
+  }
+}
+
+function mountCameraOnSelected() {
+  if (!selectedObject) {
+    alert('Select a character (R6 Rig) or any part first, then press Camera From Here.');
+    return;
+  }
+  let targetObj = selectedObject;
+  let label = selectedObject.name;
+  let localOffset = [0, 0.25, 0.55];
+  let localLookAt = [0, 0.25, 10];
+
+  // CRITICAL: For an R6 character, ALWAYS parent to the Head, NOT the torso!
+  if (selectedObject.userData?.isR6Rig && selectedObject.userData.limbs?.Head) {
+    targetObj = selectedObject.userData.limbs.Head;
+    label = `${selectedObject.name}.Head`;
+    localOffset = [0, 0.15, 0.65]; // right at eye level in front of face (+Z)
+    localLookAt = [0, 0.15, 12];
+  } else if (selectedObject.name === 'Head' && selectedObject.userData?.isRobloxLimb) {
+    const rigName = selectedObject.userData.parentRig?.name || 'Rig';
+    label = `${rigName}.Head`;
+    localOffset = [0, 0.15, 0.65];
+    localLookAt = [0, 0.15, 12];
+  } else if (selectedObject.isMesh) {
+    // Part eye-level offset slightly in front along local +Z
+    localOffset = [0, 0.35, 0.65];
+    localLookAt = [0, 0.35, 12];
+  }
+
+  const targetRef = getRefForObject(targetObj);
+  if (!targetRef) return;
+
+  camTransition = null;
+  cameraMount = {
+    targetRef,
+    label,
+    localOffset,
+    localLookAt
+  };
+  orbit.enabled = false;
+  applyMountedCamera(camera, orbit.target);
+  updateMountHud();
+}
+
+function detachCameraMount() {
+  cameraMount = null;
+  camera.up.set(0, 1, 0);
+  orbit.enabled = true;
+  updateMountHud();
+}
+
+function applyMountedCamera(targetCam, orbitTargetOut = null) {
+  if (!cameraMount) return false;
+  const targetObj = resolveObjectByRef(cameraMount.targetRef);
+  if (!targetObj) {
+    detachCameraMount();
+    return false;
+  }
+  const pose = ShotManager.computeAttachedPose(targetObj, cameraMount.localOffset, cameraMount.localLookAt);
+  if (!pose) return false;
+  targetCam.position.copy(pose.position);
+  targetCam.up.copy(pose.up);
+  targetCam.lookAt(pose.lookAt);
+  if (orbitTargetOut) orbitTargetOut.copy(pose.lookAt);
+  return true;
+}
+
+// --- Undo/Redo Snapshot Serialization ---
+function serializeObjectNode(obj) {
+  ensurePlaceId(obj);
+  const base = {
+    placeId: obj.userData.placeId,
+    name: obj.name,
+    className: obj.userData?.className || 'Part',
+    shape: obj.userData?.shape || null,
+    isR6Rig: !!obj.userData?.isR6Rig,
+    rigPreset: obj.userData?.rigPreset || null,
+    faceType: obj.userData?.faceType || 'smile',
+    activeAnim: obj.userData?.activeAnim || 'idle',
+    bubbleText: obj.userData?.bubbleText || null,
+    brickColor: obj.userData?.brickColor || '#A3A2A5',
+    materialType: obj.userData?.materialType || 'Plastic',
+    transparency: obj.userData?.transparency ?? 0,
+    visible: obj.visible,
+    position: obj.position.toArray(),
+    rotation: [obj.rotation.x, obj.rotation.y, obj.rotation.z],
+    scale: obj.scale.toArray()
+  };
+
+  // Serialize nested Model children so Premade City, Houses, Obby, Trees, Cars restore faithfully!
+  if (!base.isR6Rig && obj.userData?.className === 'Model' && obj.children.length > 0) {
+    base.children = obj.children
+      .filter((c) => c.userData?.isRobloxObject || c.userData?.className)
+      .map((c) => serializeObjectNode(c));
+  }
+
+  // Capture custom decal/sign flags
+  if (obj.name.startsWith('Sign_')) {
+    base.isSign = true;
+    base.signText = obj.name.replace(/^Sign_/, '');
+  }
+  if (obj.userData?.className === 'SpawnLocation') {
+    base.isSpawnLocation = true;
+  }
+
+  return base;
+}
+
+function deserializeObjectNode(it) {
+  let obj;
+  if (it.isR6Rig) {
+    obj = createR6Rig(it.rigPreset || 'Noob', it.position || [0, 0, 0]);
+    obj.userData.activeAnim = it.activeAnim || 'idle';
+    if (it.faceType) setRigFace(obj, it.faceType);
+  } else if (it.shape === 'TextBubble') {
+    obj = createTextBubble(it.bubbleText || 'Hello!', it.position || [0, 6, 0]);
+  } else if (it.className === 'Model' && Array.isArray(it.children)) {
+    obj = new THREE.Group();
+    obj.name = it.name || 'Model';
+    obj.position.set(...(it.position || [0, 0, 0]));
+    obj.userData = { isRobloxObject: true, className: 'Model' };
+    it.children.forEach((childData) => {
+      const childObj = deserializeObjectNode(childData);
+      if (childObj) obj.add(childObj);
+    });
+  } else {
+    obj = createRobloxPart(it.shape || 'Block', {
+      name: it.name,
+      size: it.scale || [4, 1, 2],
+      color: it.brickColor || '#A3A2A5',
+      material: it.materialType || 'Plastic',
+      transparency: it.transparency ?? 0,
+      position: it.position || [0, 0.5, 0]
+    });
+    if (it.isSpawnLocation || it.className === 'SpawnLocation') {
+      const decalMat = new THREE.MeshStandardMaterial({
+        map: createSpawnDecalTexture(),
+        roughness: 0.4
+      });
+      const topPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), decalMat);
+      topPlane.rotation.x = -Math.PI / 2;
+      topPlane.position.y = 0.505;
+      obj.add(topPlane);
+      obj.userData.className = 'SpawnLocation';
+    }
+    if (it.isSign && it.signText) {
+      const signPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ map: createSignTexture(it.signText, it.brickColor || '#C4281C', '#F5CD30') })
+      );
+      signPlane.position.z = 0.51;
+      obj.add(signPlane);
+    }
+  }
+
+  obj.name = it.name || obj.name;
+  if (it.rotation) {
+    obj.rotation.set(it.rotation[0], it.rotation[1], it.rotation[2]);
+  }
+  if (it.scale && !it.isR6Rig && it.shape !== 'TextBubble') {
+    obj.scale.set(it.scale[0], it.scale[1], it.scale[2]);
+  } else if (it.scale && (it.isR6Rig || it.shape === 'TextBubble')) {
+    obj.scale.set(it.scale[0], it.scale[1], it.scale[2]);
+  }
+  if (it.visible !== undefined) {
+    obj.visible = Boolean(it.visible);
+  }
+  obj.userData.placeId = it.placeId || `obj_${stableIdCounter++}`;
+  // Ensure counter stays ahead of loaded IDs
+  const m = /^obj_(\d+)$/.exec(obj.userData.placeId);
+  if (m) {
+    const num = Number(m[1]);
+    if (num >= stableIdCounter) stableIdCounter = num + 1;
+  }
+  return obj;
+}
+
+function captureSnapshot(includeAudioData = false) {
+  return {
+    version: 2,
+    sky: currentSky,
+    gridVisible: gridHelper.visible,
+    loop: document.getElementById('tl-loop-chk').checked,
+    items: workspace.children.map((obj) => serializeObjectNode(obj)),
+    timeline: animator.serialize(getRefForObject),
+    shots: shotMgr.serialize(),
+    audio: audioMgr.serialize({ includeData: includeAudioData }),
+    captions: captionMgr.serialize(),
+    camera: {
+      position: camera.position.toArray(),
+      target: orbit.target.toArray(),
+      fov: camera.fov,
+      mount: cameraMount ? { ...cameraMount } : null
+    },
+    selectedRef: selectedObject ? getRefForObject(selectedObject) : null
+  };
+}
+
+function pushUndo() {
+  undoMgr.push(captureSnapshot(false));
+  updateUndoButtons();
+}
+
+function updateUndoButtons() {
+  const undoBtn = document.getElementById('btn-undo');
+  const redoBtn = document.getElementById('btn-redo');
+  if (undoBtn) {
+    undoBtn.disabled = !undoMgr.canUndo;
+    undoBtn.title = undoMgr.canUndo ? `Undo (${undoMgr.undoStack.length}) — Ctrl+Z` : 'Nothing to undo';
+  }
+  if (redoBtn) {
+    redoBtn.disabled = !undoMgr.canRedo;
+    redoBtn.title = undoMgr.canRedo ? `Redo (${undoMgr.redoStack.length}) — Ctrl+Y` : 'Nothing to redo';
+  }
+}
+
+async function applySnapshot(data, { decodeAudio = false } = {}) {
+  if (!data) return;
+  selectObject(null);
+  while (workspace.children.length > 0) {
+    workspace.remove(workspace.children[0]);
+  }
+
+  (data.items || []).forEach((it) => {
+    const obj = deserializeObjectNode(it);
+    if (obj) workspace.add(obj);
+  });
+
+  if (data.timeline) {
+    animator.deserialize(data.timeline, resolveObjectByRef);
+  } else {
+    animator.clearAll();
+  }
+
+  shotMgr.deserialize(data.shots);
+  captionMgr.deserialize(data.captions);
+
+  if (decodeAudio) {
+    await audioMgr.deserialize(data.audio);
+  } else {
+    audioMgr.restoreMetadata(data.audio);
+  }
+
+  if (data.sky) applySkyPreset(data.sky);
+  if (data.gridVisible !== undefined) gridHelper.visible = Boolean(data.gridVisible);
+  if (data.loop !== undefined) document.getElementById('tl-loop-chk').checked = Boolean(data.loop);
+
+  if (data.camera) {
+    if (data.camera.mount) {
+      cameraMount = { ...data.camera.mount };
+      orbit.enabled = false;
+    } else {
+      cameraMount = null;
+      orbit.enabled = true;
+      if (Array.isArray(data.camera.position)) camera.position.fromArray(data.camera.position);
+      if (Array.isArray(data.camera.target)) orbit.target.fromArray(data.camera.target);
+    }
+    if (data.camera.fov) {
+      camera.fov = Number(data.camera.fov);
+      camera.updateProjectionMatrix();
+      const fovSlider = document.getElementById('cam-fov-slider');
+      const fovVal = document.getElementById('cam-fov-val');
+      if (fovSlider && fovVal) {
+        fovSlider.value = String(camera.fov);
+        fovVal.textContent = `${Math.round(camera.fov)}°`;
+      }
+    }
+  }
+
+  // Sync UI duration & controls
+  syncDurationUI();
+  updateMountHud();
+  document.getElementById('tl-follow-shots-chk').checked = shotMgr.followShots;
+  document.getElementById('shots-follow-chk').checked = shotMgr.followShots;
+  document.getElementById('audio-duck-chk').checked = audioMgr.duckingEnabled;
+  document.getElementById('audio-duck-level').value = String(audioMgr.duckLevel);
+  document.getElementById('audio-duck-val').textContent = `${Math.round(audioMgr.duckLevel * 100)}%`;
+
+  if (playTime > animator.duration) playTime = animator.duration;
+  selectedKeyIndex = -1;
+
+  renderExplorer();
+  renderShotsList();
+  renderAudioPanel();
+  renderCaptionsList();
+  updateDockBadges();
+  updatePlaybackFrame();
+
+  if (data.selectedRef) {
+    const restoredSel = resolveObjectByRef(data.selectedRef);
+    if (restoredSel) selectObject(restoredSel);
+  }
+  updateUndoButtons();
+}
+
+function performUndo() {
+  if (!undoMgr.canUndo) return;
+  const prev = undoMgr.undo(captureSnapshot(false));
+  if (prev) applySnapshot(prev, { decodeAudio: false });
+}
+
+function performRedo() {
+  if (!undoMgr.canRedo) return;
+  const next = undoMgr.redo(captureSnapshot(false));
+  if (next) applySnapshot(next, { decodeAudio: false });
+}
+
+document.getElementById('btn-undo').onclick = performUndo;
+document.getElementById('btn-redo').onclick = performRedo;
 
 // --- Selection & Tools ---
-const selectionBox = new THREE.BoxHelper(new THREE.Object3D(), 0x00a2ff);
-selectionBox.visible = false;
-scene.add(selectionBox);
-
 function selectObject(obj) {
   selectedObject = obj || null;
+  selectedKeyIndex = -1;
   if (selectedObject) {
     selectionBox.setFromObject(selectedObject);
     selectionBox.visible = true;
@@ -170,6 +585,7 @@ const pointer = new THREE.Vector2();
 let pointerDownPos = { x: 0, y: 0 };
 
 canvas.addEventListener('pointerdown', (e) => {
+  lastFocusArea = 'viewport';
   pointerDownPos = { x: e.clientX, y: e.clientY };
 });
 
@@ -193,7 +609,6 @@ canvas.addEventListener('pointerup', (e) => {
   if (target.userData?.redirectSelect) {
     target = target.userData.redirectSelect;
   }
-  // If Shift is held, select individual limb or child part; otherwise select top-level workspace item
   if (!e.shiftKey) {
     let cur = target;
     while (cur.parent && cur.parent !== workspace) {
@@ -226,7 +641,8 @@ function renderExplorer() {
 
     const left = document.createElement('div');
     left.className = 'exp-left';
-    left.innerHTML = `<span>${getIconFor(obj)}</span><span>${obj.name}</span>`;
+    const hasKeys = animator.hasTrack(obj) ? ' ◆' : '';
+    left.innerHTML = `<span>${getIconFor(obj)}</span><span>${obj.name}${hasKeys}</span>`;
     row.appendChild(left);
 
     const actions = document.createElement('div');
@@ -237,8 +653,10 @@ function renderExplorer() {
     visBtn.title = 'Toggle Visibility';
     visBtn.onclick = (e) => {
       e.stopPropagation();
+      pushUndo();
       obj.visible = !obj.visible;
       renderExplorer();
+      if (selectedObject === obj) renderProperties();
     };
     actions.appendChild(visBtn);
 
@@ -257,7 +675,6 @@ function renderExplorer() {
     row.onclick = () => selectObject(obj);
     list.appendChild(row);
 
-    // Show R6 limbs or Model children when selected or if rig
     if (!isChild && (obj.userData?.isR6Rig || obj.userData?.className === 'Model')) {
       obj.children.forEach((child) => {
         if (child.userData?.isRobloxLimb || child.userData?.isRobloxObject) {
@@ -301,10 +718,32 @@ function renderProperties() {
   nameInput.className = 'prop-input';
   nameInput.value = obj.name;
   nameInput.onchange = () => {
+    pushUndo();
     obj.name = nameInput.value || 'Part';
     renderExplorer();
+    renderTimelineBar();
   };
   addRow('Name', nameInput);
+
+  // Visible toggle (also keyframable!)
+  const visWrap = document.createElement('label');
+  visWrap.className = 'tl-loop';
+  const visChk = document.createElement('input');
+  visChk.type = 'checkbox';
+  visChk.checked = obj.visible;
+  visChk.onchange = () => {
+    pushUndo();
+    obj.visible = visChk.checked;
+    renderExplorer();
+  };
+  const visTxt = document.createElement('span');
+  visTxt.textContent = obj.visible ? 'Shown' : 'Hidden';
+  visChk.addEventListener('change', () => {
+    visTxt.textContent = visChk.checked ? 'Shown' : 'Hidden';
+  });
+  visWrap.appendChild(visChk);
+  visWrap.appendChild(visTxt);
+  addRow('Visible', visWrap);
 
   // Position (Studs)
   const posWrap = document.createElement('div');
@@ -315,6 +754,7 @@ function renderProperties() {
     inp.step = '0.5';
     inp.value = obj.position[axis].toFixed(2);
     inp.onchange = () => {
+      pushUndo();
       obj.position[axis] = parseFloat(inp.value) || 0;
       selectionBox.update();
     };
@@ -332,6 +772,7 @@ function renderProperties() {
     inp.min = '0.1';
     inp.value = obj.scale[axis].toFixed(2);
     inp.onchange = () => {
+      pushUndo();
       obj.scale[axis] = Math.max(0.1, parseFloat(inp.value) || 1);
       selectionBox.update();
     };
@@ -348,6 +789,7 @@ function renderProperties() {
     inp.step = '15';
     inp.value = THREE.MathUtils.radToDeg(obj.rotation[axis]).toFixed(0);
     inp.onchange = () => {
+      pushUndo();
       obj.rotation[axis] = THREE.MathUtils.degToRad(parseFloat(inp.value) || 0);
       selectionBox.update();
     };
@@ -355,7 +797,7 @@ function renderProperties() {
   });
   addRow('Orientation', rotWrap);
 
-  // R6 Rig Animation Preset
+  // R6 Rig Animation Preset & Face
   if (obj.userData?.isR6Rig) {
     const animSel = document.createElement('select');
     animSel.className = 'prop-select';
@@ -367,8 +809,9 @@ function renderProperties() {
       animSel.appendChild(opt);
     });
     animSel.onchange = () => {
+      pushUndo();
       obj.userData.activeAnim = animSel.value;
-      applyR6PresetAnimation(obj, playTime);
+      applyR6PresetAnimation(obj, playTime, getSkipLimbsForRig(obj));
     };
     addRow('R6 Animation', animSel);
 
@@ -381,7 +824,10 @@ function renderProperties() {
       if (obj.userData.faceType === f) opt.selected = true;
       faceSel.appendChild(opt);
     });
-    faceSel.onchange = () => setRigFace(obj, faceSel.value);
+    faceSel.onchange = () => {
+      pushUndo();
+      setRigFace(obj, faceSel.value);
+    };
     addRow('Face', faceSel);
   }
 
@@ -390,10 +836,18 @@ function renderProperties() {
     const txtInp = document.createElement('input');
     txtInp.className = 'prop-input';
     txtInp.value = obj.userData.bubbleText || 'Subscribe!';
+    txtInp.onfocus = () => { dragUndoSnapshot = captureSnapshot(false); };
     txtInp.oninput = () => {
       obj.userData.bubbleText = txtInp.value;
       obj.material.map = createTextBubbleTexture(txtInp.value);
       obj.material.needsUpdate = true;
+    };
+    txtInp.onblur = () => {
+      if (dragUndoSnapshot) {
+        undoMgr.push(dragUndoSnapshot);
+        dragUndoSnapshot = null;
+        updateUndoButtons();
+      }
     };
     addRow('Bubble Text', txtInp);
   }
@@ -410,6 +864,7 @@ function renderProperties() {
       matSel.appendChild(opt);
     });
     matSel.onchange = () => {
+      pushUndo();
       obj.userData.materialType = matSel.value;
       applyMaterialUpdate(obj);
     };
@@ -425,6 +880,7 @@ function renderProperties() {
       obj.userData.transparency = parseFloat(transInp.value);
       applyMaterialUpdate(obj);
     };
+    transInp.onchange = () => pushUndo();
     addRow('Transparency', transInp);
 
     const palette = document.createElement('div');
@@ -435,6 +891,7 @@ function renderProperties() {
       sw.style.background = bc.hex;
       sw.title = bc.name;
       sw.onclick = () => {
+        pushUndo();
         obj.userData.brickColor = bc.hex;
         applyMaterialUpdate(obj);
       };
@@ -453,101 +910,856 @@ function applyMaterialUpdate(obj) {
 
 // --- Spawn & Edit Helpers ---
 function addToWorkspace(obj) {
+  pushUndo();
+  ensurePlaceId(obj);
   workspace.add(obj);
   selectObject(obj);
 }
 
 function deleteObject(obj) {
   if (!obj) return;
+  pushUndo();
+  animator.removeObject(obj);
+  if (obj.userData?.isR6Rig && obj.userData.limbs) {
+    Object.values(obj.userData.limbs).forEach((limb) => animator.removeObject(limb));
+  }
   if (obj === selectedObject) selectObject(null);
   obj.parent?.remove(obj);
   renderExplorer();
+  renderTimelineBar();
 }
 
 function duplicateSelected() {
   if (!selectedObject || selectedObject.parent !== workspace) return;
-  const clone = selectedObject.clone();
-  clone.name = `${selectedObject.name}_Copy`;
-  clone.position.x += 2;
+  pushUndo();
+  const data = serializeObjectNode(selectedObject);
+  data.placeId = `obj_${stableIdCounter++}`;
+  data.name = `${selectedObject.name}_Copy`;
+  data.position[0] += 2;
+  const clone = deserializeObjectNode(data);
   workspace.add(clone);
   selectObject(clone);
 }
 
-// --- Timeline UI ---
+// --- Helper: skip R6 preset animation on limbs that have manual keyframes ---
+function getSkipLimbsForRig(rig) {
+  if (!rig?.userData?.limbs) return null;
+  let skip = null;
+  for (const limb of Object.values(rig.userData.limbs)) {
+    if (animator.hasTrack(limb)) {
+      if (!skip) skip = new Set();
+      skip.add(limb.uuid);
+    }
+  }
+  return skip;
+}
+
+// --- Dock Tabs ---
+document.querySelectorAll('.dock-tab').forEach((tab) => {
+  tab.onclick = () => {
+    document.querySelectorAll('.dock-tab').forEach((t) => t.classList.remove('active'));
+    tab.classList.add('active');
+    document.querySelectorAll('.dock-pane').forEach((p) => p.classList.remove('active'));
+    document.getElementById(`dock-${tab.dataset.dock}`).classList.add('active');
+    lastFocusArea = 'timeline';
+  };
+});
+
+document.getElementById('studio-dock').addEventListener('pointerdown', () => {
+  lastFocusArea = 'timeline';
+});
+
+function updateDockBadges() {
+  document.getElementById('badge-shots').textContent = String(shotMgr.getAll().length);
+  document.getElementById('badge-audio').textContent = String(audioMgr.clips.length);
+  document.getElementById('badge-captions').textContent = String(captionMgr.getAll().length);
+}
+
+// --- Timeline UI, Duration, Ruler, Easing, Keyframe Inspector ---
 const scrubber = document.getElementById('tl-scrubber');
 const timeReadout = document.getElementById('tl-time-readout');
+const durationInput = document.getElementById('tl-duration-input');
+const rulerEl = document.getElementById('tl-ruler');
 const kfBar = document.getElementById('tl-keyframes-bar');
+const shotsStrip = document.getElementById('tl-shots-strip');
 const tlInfo = document.getElementById('tl-selected-info');
+const tlEasingSelect = document.getElementById('tl-easing-select');
+const ribbonEasingSelect = document.getElementById('ribbon-easing-select');
+const kfInspector = document.getElementById('kf-inspector');
+const kfInspLabel = document.getElementById('kf-insp-label');
+const kfInspTime = document.getElementById('kf-insp-time');
+const kfInspEasing = document.getElementById('kf-insp-easing');
+const kfInspVisible = document.getElementById('kf-insp-visible');
+const kfInspAnimWrap = document.getElementById('kf-insp-anim-wrap');
+const kfInspAnim = document.getElementById('kf-insp-anim');
+const tlDelKeyBtn = document.getElementById('tl-del-key');
+
+function syncEasingSelects(val) {
+  tlEasingSelect.value = val;
+  ribbonEasingSelect.value = val;
+}
+tlEasingSelect.onchange = () => {
+  syncEasingSelects(tlEasingSelect.value);
+  if (selectedObject && selectedKeyIndex >= 0) {
+    pushUndo();
+    animator.updateKeyframe(selectedObject, selectedKeyIndex, { easing: tlEasingSelect.value });
+    renderTimelineBar();
+    updatePlaybackFrame();
+  }
+};
+ribbonEasingSelect.onchange = () => {
+  syncEasingSelects(ribbonEasingSelect.value);
+  if (selectedObject && selectedKeyIndex >= 0) {
+    pushUndo();
+    animator.updateKeyframe(selectedObject, selectedKeyIndex, { easing: ribbonEasingSelect.value });
+    renderTimelineBar();
+    updatePlaybackFrame();
+  }
+};
+
+function renderRuler() {
+  rulerEl.innerHTML = '';
+  const dur = animator.duration;
+  let step = 5;
+  if (dur <= 10) step = 1;
+  else if (dur <= 20) step = 2;
+  else if (dur <= 45) step = 5;
+  else if (dur <= 90) step = 10;
+  else if (dur <= 180) step = 20;
+  else step = 30;
+
+  for (let t = 0; t <= dur + 0.001; t += step) {
+    const clamped = Math.min(dur, t);
+    const tick = document.createElement('span');
+    tick.className = 'tl-ruler-tick';
+    tick.style.left = `${(clamped / dur) * 100}%`;
+    tick.textContent = `${Math.round(clamped)}s`;
+    rulerEl.appendChild(tick);
+  }
+  if (Math.floor(dur) % step !== 0) {
+    const endTick = document.createElement('span');
+    endTick.className = 'tl-ruler-tick';
+    endTick.style.left = '100%';
+    endTick.textContent = `${Math.round(dur)}s`;
+    rulerEl.appendChild(endTick);
+  }
+}
+
+function syncDurationUI() {
+  scrubber.max = String(animator.duration);
+  durationInput.value = String(animator.duration);
+  kfInspTime.max = String(animator.duration);
+  timeReadout.textContent = `${playTime.toFixed(2)}s / ${animator.duration.toFixed(2)}s`;
+  renderRuler();
+  renderTimelineBar();
+  renderShotsStrip();
+}
+
+function setTimelineDuration(seconds) {
+  pushUndo();
+  const next = animator.setDuration(seconds);
+  if (playTime > next) {
+    playTime = next;
+    scrubber.value = String(playTime);
+  }
+  syncDurationUI();
+  updatePlaybackFrame();
+}
+
+durationInput.onchange = () => setTimelineDuration(durationInput.value);
+document.querySelectorAll('.dur-chip').forEach((chip) => {
+  chip.onclick = () => setTimelineDuration(Number(chip.dataset.dur));
+});
+
+function renderShotsStrip() {
+  shotsStrip.innerHTML = '';
+  const dur = animator.duration;
+  shotMgr.getSorted().forEach((shot) => {
+    const leftPct = Math.max(0, Math.min(100, (shot.inTime / dur) * 100));
+    const widthPct = Math.max(1, Math.min(100 - leftPct, ((shot.outTime - shot.inTime) / dur) * 100));
+    const blk = document.createElement('div');
+    blk.className = `shot-strip-block${shot.type === 'attached' ? ' attached' : ''}`;
+    blk.style.left = `${leftPct}%`;
+    blk.style.width = `${widthPct}%`;
+    blk.textContent = shot.name;
+    blk.title = `${shot.name} (${shot.inTime}s – ${shot.outTime}s) · ${shot.type === 'attached' ? 'Head-Cam' : 'Free Cam'}`;
+    blk.onclick = () => {
+      playTime = shot.inTime;
+      scrubber.value = String(playTime);
+      updatePlaybackFrame();
+    };
+    shotsStrip.appendChild(blk);
+  });
+}
 
 function renderTimelineBar() {
   kfBar.innerHTML = '';
+  const dur = animator.duration;
+
   if (!selectedObject) {
     tlInfo.textContent = 'Select a Part or R6 Rig limb to keyframe';
+    selectedKeyIndex = -1;
+    kfInspector.classList.add('hidden');
+    tlDelKeyBtn.disabled = true;
     return;
   }
-  tlInfo.textContent = `Keyframing: ${selectedObject.name}`;
+
   const keys = animator.getKeyframesFor(selectedObject);
-  keys.forEach((k) => {
+  tlInfo.textContent = `Keyframing: ${selectedObject.name} (${keys.length} key${keys.length === 1 ? '' : 's'})`;
+
+  if (selectedKeyIndex >= keys.length) selectedKeyIndex = keys.length - 1;
+
+  keys.forEach((k, idx) => {
     const dot = document.createElement('div');
-    dot.className = 'kf-diamond';
-    dot.style.left = `${(k.time / animator.duration) * 100}%`;
-    dot.title = `Keyframe @ ${k.time}s`;
-    dot.onclick = () => {
+    const easing = k.easing || 'linear';
+    dot.className = `kf-diamond easing-${easing}${idx === selectedKeyIndex ? ' selected' : ''}`;
+    dot.style.left = `${Math.max(0, Math.min(100, (k.time / dur) * 100))}%`;
+    const animInfo = k.animState ? ` · ${k.animState}` : '';
+    const visInfo = k.visible === false ? ' · HIDDEN' : '';
+    dot.title = `Key @ ${k.time.toFixed(2)}s · ${easing}${animInfo}${visInfo}`;
+    dot.onclick = (e) => {
+      e.stopPropagation();
+      lastFocusArea = 'timeline';
+      selectedKeyIndex = idx;
       playTime = k.time;
       scrubber.value = String(playTime);
+      syncEasingSelects(easing);
+      renderTimelineBar();
       updatePlaybackFrame();
     };
     kfBar.appendChild(dot);
   });
-}
 
-function updatePlaybackFrame() {
-  timeReadout.textContent = `${playTime.toFixed(2)}s / ${animator.duration.toFixed(2)}s`;
-  animator.evaluate(playTime);
-  workspace.children.forEach((child) => {
-    if (child.userData?.isR6Rig) {
-      applyR6PresetAnimation(child, playTime);
+  // Update Keyframe Inspector
+  if (selectedKeyIndex >= 0 && keys[selectedKeyIndex]) {
+    const k = keys[selectedKeyIndex];
+    kfInspector.classList.remove('hidden');
+    tlDelKeyBtn.disabled = false;
+    kfInspLabel.textContent = `${selectedObject.name} Key @ ${k.time.toFixed(2)}s`;
+    kfInspTime.value = String(k.time);
+    kfInspEasing.value = k.easing || 'linear';
+    kfInspVisible.checked = k.visible !== undefined ? k.visible : true;
+    if (selectedObject.userData?.isR6Rig) {
+      kfInspAnimWrap.classList.remove('hidden');
+      kfInspAnim.value = k.animState || selectedObject.userData.activeAnim || 'idle';
+    } else {
+      kfInspAnimWrap.classList.add('hidden');
     }
-  });
-  if (selectedObject) selectionBox.update();
+  } else {
+    kfInspector.classList.add('hidden');
+    tlDelKeyBtn.disabled = true;
+  }
 }
 
-scrubber.addEventListener('input', () => {
-  playTime = parseFloat(scrubber.value);
+kfInspTime.onchange = () => {
+  if (!selectedObject || selectedKeyIndex < 0) return;
+  pushUndo();
+  const nextIdx = animator.updateKeyframe(selectedObject, selectedKeyIndex, { time: parseFloat(kfInspTime.value) || 0 });
+  if (nextIdx !== null) selectedKeyIndex = nextIdx;
+  renderTimelineBar();
   updatePlaybackFrame();
-});
-
-function togglePlay() {
-  isPlaying = !isPlaying;
-  const btnPlayTop = document.getElementById('btn-play-anim');
-  const btnPlayTl = document.getElementById('tl-play');
-  btnPlayTop.innerHTML = isPlaying ? '<span class="icon">⏸</span><span>Pause</span>' : '<span class="icon">▶</span><span>Play</span>';
-  btnPlayTl.textContent = isPlaying ? '⏸ Pause' : '▶ Play';
-}
-
-document.getElementById('btn-play-anim').onclick = togglePlay;
-document.getElementById('tl-play').onclick = togglePlay;
-document.getElementById('tl-stop').onclick = () => {
-  isPlaying = false;
-  playTime = 0;
-  scrubber.value = '0';
-  togglePlay();
-  if (isPlaying) togglePlay(); // ensure paused
+};
+kfInspEasing.onchange = () => {
+  if (!selectedObject || selectedKeyIndex < 0) return;
+  pushUndo();
+  animator.updateKeyframe(selectedObject, selectedKeyIndex, { easing: kfInspEasing.value });
+  syncEasingSelects(kfInspEasing.value);
+  renderTimelineBar();
+  updatePlaybackFrame();
+};
+kfInspVisible.onchange = () => {
+  if (!selectedObject || selectedKeyIndex < 0) return;
+  pushUndo();
+  animator.updateKeyframe(selectedObject, selectedKeyIndex, { visible: kfInspVisible.checked });
+  renderTimelineBar();
+  updatePlaybackFrame();
+};
+kfInspAnim.onchange = () => {
+  if (!selectedObject || selectedKeyIndex < 0) return;
+  pushUndo();
+  animator.updateKeyframe(selectedObject, selectedKeyIndex, { animState: kfInspAnim.value });
+  renderTimelineBar();
   updatePlaybackFrame();
 };
 
+const deleteSelectedKeyAction = () => {
+  if (!selectedObject || selectedKeyIndex < 0) return;
+  pushUndo();
+  animator.deleteKeyframe(selectedObject, selectedKeyIndex);
+  selectedKeyIndex = -1;
+  renderTimelineBar();
+  renderExplorer();
+  updatePlaybackFrame();
+};
+tlDelKeyBtn.onclick = deleteSelectedKeyAction;
+document.getElementById('kf-insp-delete').onclick = deleteSelectedKeyAction;
+document.getElementById('btn-delete-keyframe').onclick = deleteSelectedKeyAction;
+
 const addKeyAction = () => {
   if (!selectedObject) return;
-  animator.addKeyframe(selectedObject, playTime);
+  pushUndo();
+  const res = animator.addKeyframe(selectedObject, playTime, {
+    easing: tlEasingSelect.value,
+    visible: selectedObject.visible,
+    animState: selectedObject.userData?.isR6Rig ? (selectedObject.userData.activeAnim || 'idle') : null
+  });
+  if (res) selectedKeyIndex = res.index;
   renderTimelineBar();
+  renderExplorer();
 };
 document.getElementById('tl-add-key').onclick = addKeyAction;
 document.getElementById('btn-add-keyframe').onclick = addKeyAction;
 document.getElementById('btn-clear-keyframes').onclick = () => {
   if (!selectedObject) return;
+  pushUndo();
   animator.clearFor(selectedObject);
+  selectedKeyIndex = -1;
   renderTimelineBar();
+  renderExplorer();
 };
+
+// --- Caption Live Preview ---
+const captionPreviewBox = document.getElementById('caption-preview-box');
+const captionPreviewWord = document.getElementById('caption-preview-word');
+
+function updateCaptionPreview(time) {
+  const word = captionMgr.getActiveWord(time);
+  captionPreviewWord.textContent = word ? word.toUpperCase() : '';
+  captionPreviewBox.classList.toggle('shorts-bounded', shortsMode);
+  document.getElementById('caption-preview-layer').classList.toggle('shorts-active', shortsMode);
+}
+
+// --- Frame Evaluation (Timeline + Rigs + Shots + Attached Head-Cam + Captions) ---
+function evaluateSceneAt(time) {
+  // 1. Evaluate all independent object/limb keyframe tracks (preserves multi-object animation!)
+  animator.evaluate(time);
+
+  // 2. Apply R6 preset animations (respecting any limbs that have custom manual keyframes)
+  workspace.children.forEach((child) => {
+    if (child.userData?.isR6Rig) {
+      applyR6PresetAnimation(child, time, getSkipLimbsForRig(child));
+    }
+  });
+}
+
+function updatePlaybackFrame({ forceFollowShots = false } = {}) {
+  timeReadout.textContent = `${playTime.toFixed(2)}s / ${animator.duration.toFixed(2)}s`;
+  evaluateSceneAt(playTime);
+
+  const shouldFollowShots = forceFollowShots || (shotMgr.followShots && isPlaying && shotMgr.getAll().length > 0);
+  if (shouldFollowShots) {
+    const activeShot = shotMgr.getShotAtTime(playTime);
+    if (activeShot) {
+      if (activeShot.id !== activeShotId) {
+        activeShotId = activeShot.id;
+      }
+      shotMgr.applyShotToCamera(activeShot, camera, orbit.target, resolveObjectByRef);
+      updateShotHud(activeShot);
+    } else {
+      activeShotId = null;
+      updateShotHud(null);
+      if (cameraMount) applyMountedCamera(camera, orbit.target);
+    }
+  } else {
+    activeShotId = null;
+    updateShotHud(null);
+    if (cameraMount) applyMountedCamera(camera, orbit.target);
+  }
+
+  updateCaptionPreview(playTime);
+  if (selectedObject) selectionBox.update();
+}
+
+scrubber.addEventListener('input', () => {
+  playTime = parseFloat(scrubber.value);
+  if (isPlaying) {
+    audioMgr.playFrom(playTime, animator.duration);
+  }
+  updatePlaybackFrame({ forceFollowShots: shotMgr.followShots && shotMgr.getAll().length > 0 });
+});
+
+function setPlayState(playing) {
+  isPlaying = playing;
+  const btnPlayTop = document.getElementById('btn-play-anim');
+  const btnPlayTl = document.getElementById('tl-play');
+  btnPlayTop.innerHTML = isPlaying ? '<span class="icon">⏸</span><span>Pause</span>' : '<span class="icon">▶</span><span>Play</span>';
+  btnPlayTl.textContent = isPlaying ? '⏸ Pause' : '▶ Play';
+
+  if (isPlaying) {
+    if (playTime >= animator.duration) playTime = 0;
+    audioMgr.playFrom(playTime, animator.duration);
+  } else {
+    audioMgr.stop();
+  }
+}
+
+function togglePlay() {
+  setPlayState(!isPlaying);
+}
+
+document.getElementById('btn-play-anim').onclick = togglePlay;
+document.getElementById('tl-play').onclick = togglePlay;
+document.getElementById('tl-stop').onclick = () => {
+  setPlayState(false);
+  playTime = 0;
+  scrubber.value = '0';
+  updatePlaybackFrame();
+};
+
+// --- Shots Manager UI ---
+const followShotsChkTl = document.getElementById('tl-follow-shots-chk');
+const followShotsChkTab = document.getElementById('shots-follow-chk');
+
+function syncFollowShots(checked) {
+  shotMgr.followShots = checked;
+  followShotsChkTl.checked = checked;
+  followShotsChkTab.checked = checked;
+}
+followShotsChkTl.onchange = () => syncFollowShots(followShotsChkTl.checked);
+followShotsChkTab.onchange = () => syncFollowShots(followShotsChkTab.checked);
+
+function captureCameraAsShotObj(nameOverride = null) {
+  const win = shotMgr.getNextDefaultWindow(animator.duration);
+  const name = nameOverride || `Shot ${shotMgr.getAll().length + 1}`;
+  if (cameraMount) {
+    return {
+      name,
+      inTime: win.inTime,
+      outTime: win.outTime,
+      type: 'attached',
+      attachedRef: { ...cameraMount.targetRef },
+      attachedLabel: cameraMount.label,
+      localOffset: [...cameraMount.localOffset],
+      localLookAt: [...cameraMount.localLookAt],
+      fov: camera.fov,
+      roll: camera.rotation.z
+    };
+  }
+  return {
+    name,
+    inTime: win.inTime,
+    outTime: win.outTime,
+    type: 'free',
+    position: camera.position.toArray().map((n) => Number(n.toFixed(2))),
+    target: orbit.target.toArray().map((n) => Number(n.toFixed(2))),
+    fov: camera.fov,
+    roll: camera.rotation.z
+  };
+}
+
+document.getElementById('btn-save-shot').onclick = () => {
+  pushUndo();
+  const inp = document.getElementById('shot-new-name');
+  const data = captureCameraAsShotObj(inp.value.trim() || null);
+  inp.value = '';
+  shotMgr.addShot(data);
+  renderShotsList();
+  renderShotsStrip();
+  updateDockBadges();
+};
+
+function renderShotsList() {
+  const list = document.getElementById('shots-list');
+  const shots = shotMgr.getAll();
+  list.innerHTML = '';
+
+  if (shots.length === 0) {
+    list.innerHTML = '<div class="dock-empty">No shots saved yet. Frame an angle (or press Camera From Here on a character\'s Head), then click Save Current Cam as Shot.</div>';
+    return;
+  }
+
+  shots.forEach((shot, idx) => {
+    const row = document.createElement('div');
+    row.className = `shot-row${activeShotId === shot.id ? ' active' : ''}`;
+
+    const badge = document.createElement('span');
+    badge.className = `shot-type-badge${shot.type === 'attached' ? ' attached' : ''}`;
+    badge.textContent = shot.type === 'attached' ? `Head-Cam: ${shot.attachedLabel || 'Part'}` : 'Free Cam';
+    row.appendChild(badge);
+
+    const nameInp = document.createElement('input');
+    nameInp.className = 'tl-text-input';
+    nameInp.value = shot.name;
+    nameInp.onchange = () => {
+      pushUndo();
+      shotMgr.updateShot(shot.id, { name: nameInp.value.trim() || `Shot ${idx + 1}` });
+      renderShotsStrip();
+    };
+    row.appendChild(nameInp);
+
+    const inLbl = document.createElement('label');
+    inLbl.className = 'tl-inline-label';
+    inLbl.textContent = 'In ';
+    const inInp = document.createElement('input');
+    inInp.type = 'number';
+    inInp.className = 'tl-num-input';
+    inInp.min = '0';
+    inInp.step = '0.1';
+    inInp.value = String(shot.inTime);
+    inInp.onchange = () => {
+      pushUndo();
+      shotMgr.updateShot(shot.id, { inTime: parseFloat(inInp.value) || 0 });
+      renderShotsStrip();
+    };
+    inLbl.appendChild(inInp);
+    row.appendChild(inLbl);
+
+    const outLbl = document.createElement('label');
+    outLbl.className = 'tl-inline-label';
+    outLbl.textContent = 'Out ';
+    const outInp = document.createElement('input');
+    outInp.type = 'number';
+    outInp.className = 'tl-num-input';
+    outInp.min = '0.1';
+    outInp.step = '0.1';
+    outInp.value = String(shot.outTime);
+    outInp.onchange = () => {
+      pushUndo();
+      shotMgr.updateShot(shot.id, { outTime: parseFloat(outInp.value) || 1 });
+      renderShotsStrip();
+    };
+    outLbl.appendChild(outInp);
+    row.appendChild(outLbl);
+
+    const previewBtn = document.createElement('button');
+    previewBtn.className = 'tl-btn mini';
+    previewBtn.textContent = '👁 View';
+    previewBtn.title = 'Jump playhead & preview this shot';
+    previewBtn.onclick = () => {
+      playTime = shot.inTime;
+      scrubber.value = String(playTime);
+      evaluateSceneAt(playTime);
+      shotMgr.applyShotToCamera(shot, camera, orbit.target, resolveObjectByRef);
+      activeShotId = shot.id;
+      updateShotHud(shot);
+      renderShotsList();
+    };
+    row.appendChild(previewBtn);
+
+    const updateBtn = document.createElement('button');
+    updateBtn.className = 'tl-btn mini';
+    updateBtn.textContent = '↻ Update';
+    updateBtn.title = 'Overwrite this shot with the current camera';
+    updateBtn.onclick = () => {
+      pushUndo();
+      const captured = captureCameraAsShotObj(shot.name);
+      shotMgr.updateShot(shot.id, {
+        ...captured,
+        inTime: shot.inTime,
+        outTime: shot.outTime
+      });
+      renderShotsList();
+      renderShotsStrip();
+    };
+    row.appendChild(updateBtn);
+
+    const upBtn = document.createElement('button');
+    upBtn.className = 'tl-btn mini';
+    upBtn.textContent = '↑';
+    upBtn.disabled = idx === 0;
+    upBtn.onclick = () => {
+      pushUndo();
+      shotMgr.moveShot(shot.id, -1);
+      renderShotsList();
+    };
+    row.appendChild(upBtn);
+
+    const dnBtn = document.createElement('button');
+    dnBtn.className = 'tl-btn mini';
+    dnBtn.textContent = '↓';
+    dnBtn.disabled = idx === shots.length - 1;
+    dnBtn.onclick = () => {
+      pushUndo();
+      shotMgr.moveShot(shot.id, 1);
+      renderShotsList();
+    };
+    row.appendChild(dnBtn);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'tl-btn mini danger';
+    delBtn.textContent = '✕';
+    delBtn.onclick = () => {
+      pushUndo();
+      shotMgr.deleteShot(shot.id);
+      renderShotsList();
+      renderShotsStrip();
+      updateDockBadges();
+    };
+    row.appendChild(delBtn);
+
+    list.appendChild(row);
+  });
+}
+
+// --- Audio 3-Track Mixer UI ---
+const fileImportAudio = document.getElementById('file-import-audio');
+const duckChk = document.getElementById('audio-duck-chk');
+const duckSlider = document.getElementById('audio-duck-level');
+const duckVal = document.getElementById('audio-duck-val');
+
+duckChk.onchange = () => {
+  pushUndo();
+  audioMgr.duckingEnabled = duckChk.checked;
+};
+duckSlider.oninput = () => {
+  const v = parseFloat(duckSlider.value);
+  audioMgr.duckLevel = v;
+  duckVal.textContent = `${Math.round(v * 100)}%`;
+};
+duckSlider.onchange = () => pushUndo();
+
+fileImportAudio.onchange = async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    pushUndo();
+    await audioMgr.importFile(file, pendingAudioImportTrack, playTime);
+    renderAudioPanel();
+    updateDockBadges();
+  } catch (err) {
+    alert(`Could not import audio file: ${err.message || err}`);
+  }
+};
+
+function renderAudioPanel() {
+  const container = document.getElementById('audio-tracks-container');
+  container.innerHTML = '';
+
+  const labels = { voice: 'Voice', effects: 'Effects', music: 'Music' };
+  AUDIO_TRACKS.forEach((track) => {
+    const lane = document.createElement('div');
+    lane.className = `audio-track-lane track-${track}`;
+
+    const head = document.createElement('div');
+    head.className = 'audio-track-head';
+
+    const name = document.createElement('span');
+    name.className = 'audio-track-name';
+    name.textContent = labels[track];
+    head.appendChild(name);
+
+    const muteBtn = document.createElement('button');
+    muteBtn.className = 'tl-btn mini';
+    muteBtn.textContent = audioMgr.trackMuted[track] ? '🔇' : '🔊';
+    muteBtn.title = `Mute/Unmute ${labels[track]}`;
+    muteBtn.onclick = () => {
+      pushUndo();
+      audioMgr.setTrackMuted(track, !audioMgr.trackMuted[track]);
+      renderAudioPanel();
+    };
+    head.appendChild(muteBtn);
+
+    const volInp = document.createElement('input');
+    volInp.type = 'range';
+    volInp.className = 'mini-range';
+    volInp.min = '0';
+    volInp.max = '1.5';
+    volInp.step = '0.05';
+    volInp.value = String(audioMgr.trackVolumes[track]);
+    volInp.title = `${labels[track]} track volume`;
+    volInp.oninput = () => audioMgr.setTrackVolume(track, volInp.value);
+    volInp.onchange = () => pushUndo();
+    head.appendChild(volInp);
+
+    const impBtn = document.createElement('button');
+    impBtn.className = 'tl-btn mini accent';
+    impBtn.textContent = '+';
+    impBtn.title = `Import mp3/wav/ogg to ${labels[track]}`;
+    impBtn.onclick = () => {
+      pendingAudioImportTrack = track;
+      fileImportAudio.click();
+    };
+    head.appendChild(impBtn);
+
+    lane.appendChild(head);
+
+    const clipsRow = document.createElement('div');
+    clipsRow.className = 'audio-clips-row';
+    const clips = audioMgr.getClipsForTrack(track);
+
+    if (clips.length === 0) {
+      const hint = document.createElement('span');
+      hint.style.color = '#777';
+      hint.style.fontSize = '10px';
+      hint.textContent = `No ${labels[track].toLowerCase()} clips — click + to import .mp3 / .wav / .ogg`;
+      clipsRow.appendChild(hint);
+    } else {
+      clips.forEach((clip) => {
+        const card = document.createElement('div');
+        card.className = 'audio-clip-card';
+
+        const peaks = audioMgr.waveformPeaks.get(clip.id);
+        if (peaks && peaks.length > 0) {
+          const wf = document.createElement('div');
+          wf.className = 'clip-waveform';
+          peaks.slice(0, 16).forEach((p) => {
+            const bar = document.createElement('span');
+            bar.style.height = `${Math.max(2, Math.round(p * 14))}px`;
+            wf.appendChild(bar);
+          });
+          card.appendChild(wf);
+        }
+
+        const cName = document.createElement('span');
+        cName.className = 'clip-name';
+        cName.textContent = clip.name;
+        cName.title = `${clip.name} (${clip.duration.toFixed(2)}s)`;
+        card.appendChild(cName);
+
+        const mkNum = (lblText, val, onVal, titleText) => {
+          const wrap = document.createElement('label');
+          wrap.className = 'tl-inline-label';
+          wrap.style.fontSize = '9px';
+          wrap.title = titleText;
+          wrap.textContent = lblText;
+          const inp = document.createElement('input');
+          inp.type = 'number';
+          inp.className = 'clip-num';
+          inp.step = '0.1';
+          inp.value = String(val);
+          inp.onchange = () => {
+            pushUndo();
+            onVal(parseFloat(inp.value) || 0);
+            renderAudioPanel();
+          };
+          wrap.appendChild(inp);
+          return wrap;
+        };
+
+        card.appendChild(mkNum('Start ', clip.startTime, (v) => audioMgr.updateClip(clip.id, { startTime: v }), 'Clip start time on timeline (s)'));
+        card.appendChild(mkNum('Vol ', clip.volume, (v) => audioMgr.updateClip(clip.id, { volume: v }), 'Clip volume multiplier (0–2)'));
+        card.appendChild(mkNum('In ', clip.trimStart, (v) => audioMgr.updateClip(clip.id, { trimStart: v }), 'Trim start offset into clip (s)'));
+        card.appendChild(mkNum('Out ', clip.trimEnd, (v) => audioMgr.updateClip(clip.id, { trimEnd: v }), 'Trim end point in clip (s)'));
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'tl-btn mini danger';
+        delBtn.textContent = '✕';
+        delBtn.onclick = () => {
+          pushUndo();
+          audioMgr.deleteClip(clip.id);
+          renderAudioPanel();
+          updateDockBadges();
+        };
+        card.appendChild(delBtn);
+
+        clipsRow.appendChild(card);
+      });
+    }
+
+    lane.appendChild(clipsRow);
+    container.appendChild(lane);
+  });
+}
+
+// --- Single-Word Captions UI ---
+const capWordInp = document.getElementById('cap-word-input');
+const capInInp = document.getElementById('cap-in-input');
+const capOutInp = document.getElementById('cap-out-input');
+
+const addCaptionAction = () => {
+  const raw = capWordInp.value.trim();
+  if (!raw) return;
+  pushUndo();
+  const start = parseFloat(capInInp.value);
+  const end = parseFloat(capOutInp.value);
+  const entry = captionMgr.addCaption(raw, isNaN(start) ? playTime : start, isNaN(end) ? (playTime + 0.45) : end);
+  // Advance inputs smoothly for rapid word-by-word captioning
+  capWordInp.value = '';
+  capInInp.value = String(entry.outTime.toFixed(2));
+  capOutInp.value = String((entry.outTime + 0.45).toFixed(2));
+  capWordInp.focus();
+  renderCaptionsList();
+  updateDockBadges();
+  updateCaptionPreview(playTime);
+};
+document.getElementById('btn-add-caption').onclick = addCaptionAction;
+capWordInp.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') addCaptionAction();
+});
+
+function renderCaptionsList() {
+  const list = document.getElementById('captions-list');
+  const caps = captionMgr.getSorted();
+  list.innerHTML = '';
+
+  if (caps.length === 0) {
+    list.innerHTML = '<div class="dock-empty" style="grid-column:1/-1">No captions yet. Type a word, set its In and Out time, and press + Add Word.</div>';
+    return;
+  }
+
+  caps.forEach((cap) => {
+    const row = document.createElement('div');
+    const isActive = playTime >= cap.inTime && playTime < cap.outTime;
+    row.className = `cap-row${isActive ? ' active' : ''}`;
+
+    const wordInp = document.createElement('input');
+    wordInp.className = 'cap-word-edit';
+    wordInp.value = cap.word;
+    wordInp.onchange = () => {
+      pushUndo();
+      captionMgr.updateCaption(cap.id, { word: wordInp.value });
+      updateCaptionPreview(playTime);
+    };
+    row.appendChild(wordInp);
+
+    const inInp = document.createElement('input');
+    inInp.type = 'number';
+    inInp.className = 'clip-num';
+    inInp.step = '0.05';
+    inInp.min = '0';
+    inInp.value = String(cap.inTime);
+    inInp.title = 'In time (s)';
+    inInp.onchange = () => {
+      pushUndo();
+      captionMgr.updateCaption(cap.id, { inTime: parseFloat(inInp.value) || 0 });
+      renderCaptionsList();
+      updateCaptionPreview(playTime);
+    };
+    row.appendChild(inInp);
+
+    const outInp = document.createElement('input');
+    outInp.type = 'number';
+    outInp.className = 'clip-num';
+    outInp.step = '0.05';
+    outInp.min = '0.05';
+    outInp.value = String(cap.outTime);
+    outInp.title = 'Out time (s)';
+    outInp.onchange = () => {
+      pushUndo();
+      captionMgr.updateCaption(cap.id, { outTime: parseFloat(outInp.value) || 0.45 });
+      renderCaptionsList();
+      updateCaptionPreview(playTime);
+    };
+    row.appendChild(outInp);
+
+    const jumpBtn = document.createElement('button');
+    jumpBtn.className = 'tl-btn mini';
+    jumpBtn.textContent = '→';
+    jumpBtn.title = 'Jump playhead to this caption';
+    jumpBtn.onclick = () => {
+      playTime = cap.inTime;
+      scrubber.value = String(playTime);
+      updatePlaybackFrame();
+      renderCaptionsList();
+    };
+    row.appendChild(jumpBtn);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'tl-btn mini danger';
+    delBtn.textContent = '✕';
+    delBtn.onclick = () => {
+      pushUndo();
+      captionMgr.deleteCaption(cap.id);
+      renderCaptionsList();
+      updateDockBadges();
+      updateCaptionPreview(playTime);
+    };
+    row.appendChild(delBtn);
+
+    list.appendChild(row);
+  });
+}
 
 // --- Ribbon Tabs & Buttons ---
 document.querySelectorAll('.ribbon-tab').forEach((tab) => {
@@ -599,35 +1811,41 @@ document.querySelectorAll('[data-preset]').forEach((btn) => {
 document.querySelectorAll('[data-rig-anim]').forEach((btn) => {
   btn.onclick = () => {
     if (selectedObject?.userData?.isR6Rig) {
+      pushUndo();
       selectedObject.userData.activeAnim = btn.dataset.rigAnim;
-      applyR6PresetAnimation(selectedObject, playTime);
+      applyR6PresetAnimation(selectedObject, playTime, getSkipLimbsForRig(selectedObject));
       renderProperties();
     }
   };
 });
 
-// Sky & Camera Presets
+// Sky & Atmosphere
 const SKY_PRESETS = {
   day: { bg: '#7ec0ee', hemi: '#ffffff', sun: '#fff8e7', intensity: 1.6 },
   sunset: { bg: '#f97316', hemi: '#fed7aa', sun: '#fb923c', intensity: 1.4 },
   night: { bg: '#0f172a', hemi: '#334155', sun: '#93c5fd', intensity: 0.7 },
   neon: { bg: '#090014', hemi: '#4c1d95', sun: '#c084fc', intensity: 0.9 }
 };
+
+function applySkyPreset(skyKey) {
+  const s = SKY_PRESETS[skyKey];
+  if (!s) return;
+  currentSky = skyKey;
+  scene.background = new THREE.Color(s.bg);
+  scene.fog = new THREE.Fog(s.bg, 140, 420);
+  hemiLight.color.set(s.hemi);
+  sunLight.color.set(s.sun);
+  sunLight.intensity = s.intensity;
+}
+
 document.querySelectorAll('[data-sky]').forEach((btn) => {
   btn.onclick = () => {
-    const s = SKY_PRESETS[btn.dataset.sky];
-    if (!s) return;
-    scene.background = new THREE.Color(s.bg);
-    scene.fog = new THREE.Fog(s.bg, 140, 420);
-    hemiLight.color.set(s.hemi);
-    sunLight.color.set(s.sun);
-    sunLight.intensity = s.intensity;
+    pushUndo();
+    applySkyPreset(btn.dataset.sky);
   };
 });
 
 // --- Cinematic Shorts Camera Angles & FOV ---
-let camTransition = null;
-
 function getFocusCenter() {
   if (selectedObject) {
     const box = new THREE.Box3().setFromObject(selectedObject);
@@ -639,16 +1857,17 @@ function getFocusCenter() {
 }
 
 function setCameraAngle(angleName) {
+  detachCameraMount();
   const c = getFocusCenter();
   const presets = {
-    hero:     { offset: [12, 8, 16],   fov: 60, roll: 0 },
-    closeup:  { offset: [0, 1.4, 5.5], fov: 45, roll: 0 },
-    low:      { offset: [4, -1.2, 8],  fov: 70, roll: 0 },
+    hero:     { offset: [12, 8, 16],      fov: 60, roll: 0 },
+    closeup:  { offset: [0, 1.4, 5.5],    fov: 45, roll: 0 },
+    low:      { offset: [4, -1.2, 8],     fov: 70, roll: 0 },
     ots:      { offset: [3.2, 2.2, -5.5], fov: 55, roll: 0 },
-    side:     { offset: [14, 1.5, 0],  fov: 55, roll: 0 },
-    top:      { offset: [0, 26, 0.05], fov: 60, roll: 0 },
-    citywide: { offset: [38, 28, 48],  fov: 65, roll: 0 },
-    dutch:    { offset: [7, 2.5, 9],   fov: 75, roll: 0.22 }
+    side:     { offset: [14, 1.5, 0],     fov: 55, roll: 0 },
+    top:      { offset: [0, 26, 0.05],    fov: 60, roll: 0 },
+    citywide: { offset: [38, 28, 48],     fov: 65, roll: 0 },
+    dutch:    { offset: [7, 2.5, 9],      fov: 75, roll: 0.22 }
   };
   const p = presets[angleName] || presets.hero;
   const targetPos = angleName === 'citywide'
@@ -669,7 +1888,7 @@ function setCameraAngle(angleName) {
     progress: 0
   };
 
-  document.querySelectorAll('.cam-pill').forEach((b) => {
+  document.querySelectorAll('.cam-pill[data-cam]').forEach((b) => {
     b.classList.toggle('active', b.dataset.cam === angleName);
   });
   const fovSlider = document.getElementById('cam-fov-slider');
@@ -694,57 +1913,129 @@ document.getElementById('cam-fov-slider').oninput = (e) => {
 document.getElementById('btn-toggle-grid').onclick = () => {
   gridHelper.visible = !gridHelper.visible;
 };
+document.getElementById('btn-cam-from-here').onclick = mountCameraOnSelected;
+document.getElementById('btn-quick-cam-from-here').onclick = mountCameraOnSelected;
 document.getElementById('btn-reset-cam').onclick = () => setCameraAngle('hero');
 
 document.getElementById('btn-duplicate').onclick = duplicateSelected;
 document.getElementById('btn-delete').onclick = () => deleteObject(selectedObject);
 
-// Shorts 9:16 Overlay & Video Recorder
+// Shorts 9:16 Overlay
 document.getElementById('btn-shorts-mode').onclick = (e) => {
   shortsMode = !shortsMode;
   e.currentTarget.classList.toggle('active', shortsMode);
   document.getElementById('shorts-overlay').classList.toggle('hidden', !shortsMode);
+  updateCaptionPreview(playTime);
 };
 
-document.getElementById('btn-record-video').onclick = (e) => {
-  const btn = e.currentTarget;
-  const recHud = document.getElementById('hud-rec');
+// --- Native 1080x1920 @ 30fps, 14 Mbps Video Recording (with Shot Cuts, Audio & Captions) ---
+const btnRecord = document.getElementById('btn-record-video');
+const recHud = document.getElementById('hud-rec');
+
+btnRecord.onclick = async () => {
   if (!recorder.isRecording) {
-    btn.classList.add('recording');
-    btn.textContent = '⏹ Stop & Save';
+    setPlayState(false);
+    await audioMgr.resume();
+
+    const duration = animator.duration;
+    const hasShots = shotMgr.getAll().length > 0;
+    const savedSelVis = selectionBox.visible;
+    const savedTransformVis = transform.getHelper().visible;
+    const savedCapPreviewDisplay = document.getElementById('caption-preview-layer').style.display;
+
+    btnRecord.classList.add('recording');
+    btnRecord.textContent = '⏹ Stop & Save';
     recHud.classList.remove('hidden');
-    recorder.start(shortsMode, (sec) => {
-      const s = Math.floor(sec);
-      const mm = String(Math.floor(s / 60)).padStart(2, '0');
-      const ss = String(s % 60).padStart(2, '0');
-      recHud.textContent = `● REC ${mm}:${ss}`;
+
+    // Sync audio playback starting cleanly at t=0
+    playTime = 0;
+    scrubber.value = '0';
+    await audioMgr.playFrom(0, duration);
+
+    const fmt = recorder.start({
+      duration,
+      audioStream: audioMgr.getAudioStream(),
+      cameraSource: camera,
+      beforeRender: () => {
+        selectionBox.visible = false;
+        transform.getHelper().visible = false;
+        document.getElementById('caption-preview-layer').style.display = 'none';
+      },
+      afterRender: () => {
+        selectionBox.visible = savedSelVis && !!selectedObject;
+        transform.getHelper().visible = savedTransformVis;
+        document.getElementById('caption-preview-layer').style.display = savedCapPreviewDisplay;
+        handleResize();
+        btnRecord.classList.remove('recording');
+        btnRecord.textContent = '⏺ Record Video';
+        recHud.classList.add('hidden');
+        audioMgr.stop();
+      },
+      prepareFrame: (t, recordCamera) => {
+        playTime = t;
+        scrubber.value = String(t);
+        timeReadout.textContent = `${t.toFixed(2)}s / ${duration.toFixed(2)}s`;
+
+        evaluateSceneAt(t);
+
+        // Recording plays saved shots in order (hard cuts)
+        if (hasShots) {
+          const activeShot = shotMgr.getShotAtTime(t);
+          if (activeShot) {
+            shotMgr.applyShotToCamera(activeShot, recordCamera, null, resolveObjectByRef);
+            recordCamera.aspect = 1080 / 1920;
+            recordCamera.updateProjectionMatrix();
+            updateShotHud(activeShot);
+          } else if (cameraMount) {
+            applyMountedCamera(recordCamera, null);
+          } else {
+            recordCamera.position.copy(camera.position);
+            recordCamera.quaternion.copy(camera.quaternion);
+            recordCamera.fov = camera.fov;
+            recordCamera.aspect = 1080 / 1920;
+            recordCamera.updateProjectionMatrix();
+          }
+        } else if (cameraMount) {
+          applyMountedCamera(recordCamera, null);
+        } else {
+          recordCamera.position.copy(camera.position);
+          recordCamera.quaternion.copy(camera.quaternion);
+          recordCamera.fov = camera.fov;
+          recordCamera.aspect = 1080 / 1920;
+          recordCamera.updateProjectionMatrix();
+        }
+
+        return {
+          captionWord: captionMgr.getActiveWord(t)
+        };
+      },
+      onTick: (sec, total) => {
+        const s = Math.floor(sec);
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        recHud.textContent = `● REC 1080×1920 ${mm}:${ss} / ${Math.floor(total)}s`;
+      },
+      onStop: ({ ext, sizeBytes }) => {
+        const mb = (sizeBytes / (1024 * 1024)).toFixed(1);
+        specBadge.textContent = `Saved .${ext} (${mb} MB) · 1080×1920`;
+        setTimeout(() => {
+          specBadge.textContent = `1080×1920 · 30fps · 14 Mbps · ${detectedSpec.ext.toUpperCase()}`;
+        }, 5000);
+      }
     });
+
+    if (fmt) {
+      specBadge.textContent = `REC ${fmt.label} · 1080×1920`;
+    }
   } else {
     recorder.stop();
-    btn.classList.remove('recording');
-    btn.textContent = '⏺ Record Video';
-    recHud.classList.add('hidden');
   }
 };
 
-// Save / Load Place JSON
+// --- Save / Load Place (Complete v2 format including shots, shot list, audio, keyframes, captions) ---
 document.getElementById('btn-export-json').onclick = () => {
-  const items = workspace.children.map((obj) => ({
-    name: obj.name,
-    className: obj.userData?.className,
-    shape: obj.userData?.shape,
-    isR6Rig: !!obj.userData?.isR6Rig,
-    rigPreset: obj.userData?.rigPreset,
-    activeAnim: obj.userData?.activeAnim,
-    bubbleText: obj.userData?.bubbleText,
-    brickColor: obj.userData?.brickColor,
-    materialType: obj.userData?.materialType,
-    transparency: obj.userData?.transparency,
-    position: obj.position.toArray(),
-    rotation: [obj.rotation.x, obj.rotation.y, obj.rotation.z],
-    scale: obj.scale.toArray()
-  }));
-  const blob = new Blob([JSON.stringify({ version: 1, items }, null, 2)], { type: 'application/json' });
+  const payload = captureSnapshot(true); // includes base64 audio clips!
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -756,46 +2047,42 @@ document.getElementById('btn-export-json').onclick = () => {
 document.getElementById('btn-import-json').onclick = () => document.getElementById('file-import-json').click();
 document.getElementById('file-import-json').onchange = async (e) => {
   const file = e.target.files?.[0];
+  e.target.value = '';
   if (!file) return;
-  const data = JSON.parse(await file.text());
-  selectObject(null);
-  while (workspace.children.length > 0) workspace.remove(workspace.children[0]);
-  (data.items || []).forEach((it) => {
-    let obj;
-    if (it.isR6Rig) {
-      obj = createR6Rig(it.rigPreset || 'Noob', it.position);
-      obj.userData.activeAnim = it.activeAnim || 'idle';
-    } else if (it.shape === 'TextBubble') {
-      obj = createTextBubble(it.bubbleText || 'Hello!', it.position);
-    } else {
-      obj = createRobloxPart(it.shape || 'Block', {
-        name: it.name,
-        size: it.scale,
-        color: it.brickColor,
-        material: it.materialType,
-        transparency: it.transparency,
-        position: it.position
-      });
-    }
-    obj.name = it.name;
-    obj.rotation.set(it.rotation[0], it.rotation[1], it.rotation[2]);
-    workspace.add(obj);
-  });
-  renderExplorer();
+  try {
+    const data = JSON.parse(await file.text());
+    pushUndo();
+    await applySnapshot(data, { decodeAudio: true });
+  } catch (err) {
+    alert(`Failed to load place file: ${err.message || err}`);
+  }
 };
 
-// Keyboard Shortcuts
+// --- Keyboard Shortcuts ---
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const tag = e.target.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
   const k = e.key.toLowerCase();
-  if (k === 'q') setTool('select');
+  if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey) {
+    e.preventDefault();
+    performUndo();
+  } else if ((e.ctrlKey || e.metaKey) && (k === 'y' || (k === 'z' && e.shiftKey))) {
+    e.preventDefault();
+    performRedo();
+  } else if ((e.ctrlKey || e.metaKey) && k === 'd') {
+    e.preventDefault();
+    duplicateSelected();
+  } else if (k === 'q') setTool('select');
   else if (k === 'w') setTool('move');
   else if (k === 'e') setTool('rotate');
   else if (k === 'r') setTool('scale');
-  else if (k === 'delete' || k === 'backspace') deleteObject(selectedObject);
-  else if (k === 'd' && (e.ctrlKey || e.metaKey)) {
-    e.preventDefault();
-    duplicateSelected();
+  else if (k === 'delete' || k === 'backspace') {
+    if (selectedKeyIndex >= 0 && (e.shiftKey || lastFocusArea === 'timeline')) {
+      deleteSelectedKeyAction();
+    } else {
+      deleteObject(selectedObject);
+    }
   } else if (k === ' ') {
     e.preventDefault();
     togglePlay();
@@ -814,16 +2101,28 @@ function initStarterScene() {
   bacon.userData.activeAnim = 'dance';
   const bubble = createTextBubble('WAIT FOR THE END! 😱', [-2.5, 7.5, 12]);
 
-  workspace.add(city, noob, bacon, bubble);
+  [city, noob, bacon, bubble].forEach((o) => {
+    ensurePlaceId(o);
+    workspace.add(o);
+  });
+
   camera.position.set(16, 13, 28);
   orbit.target.set(0, 3, 2);
+
+  syncDurationUI();
   renderExplorer();
+  renderShotsList();
+  renderAudioPanel();
+  renderCaptionsList();
+  updateDockBadges();
   selectObject(bacon);
+  updateUndoButtons();
 }
 initStarterScene();
 
 // --- Resize & Render Loop ---
 function handleResize() {
+  if (recorder.isRecording) return; // keep renderer locked at native 1080x1920 while recording!
   const w = wrapper.clientWidth;
   const h = wrapper.clientHeight;
   if (w > 0 && h > 0) {
@@ -842,40 +2141,45 @@ function animate(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
-  if (isPlaying) {
-    playTime += dt;
-    if (playTime > animator.duration) {
-      if (document.getElementById('tl-loop-chk').checked) {
-        playTime = 0;
-      } else {
-        playTime = animator.duration;
-        togglePlay();
+  if (!recorder.isRecording) {
+    if (isPlaying) {
+      playTime += dt;
+      if (playTime > animator.duration) {
+        if (document.getElementById('tl-loop-chk').checked) {
+          playTime = 0;
+          audioMgr.playFrom(0, animator.duration);
+        } else {
+          playTime = animator.duration;
+          setPlayState(false);
+        }
       }
+      scrubber.value = String(playTime);
+      updatePlaybackFrame();
+    } else if (cameraMount) {
+      applyMountedCamera(camera, orbit.target);
+      if (selectedObject) selectionBox.update();
+    } else if (selectedObject) {
+      selectionBox.update();
     }
-    scrubber.value = String(playTime);
-    updatePlaybackFrame();
-  } else {
-    // Keep R6 idle/preset subtly alive only if playing, or update selection box
-    if (selectedObject) selectionBox.update();
-  }
 
-  if (camTransition) {
-    camTransition.progress = Math.min(1, camTransition.progress + dt * 3.5);
-    const t = camTransition.progress;
-    const ease = t * t * (3 - 2 * t);
-    camera.position.lerpVectors(camTransition.startPos, camTransition.endPos, ease);
-    orbit.target.lerpVectors(camTransition.startTarget, camTransition.endTarget, ease);
-    camera.fov = THREE.MathUtils.lerp(camTransition.startFov, camTransition.endFov, ease);
-    camera.updateProjectionMatrix();
-    orbit.update();
-    if (camTransition.endRoll !== 0 || camTransition.startRoll !== 0) {
-      camera.rotation.z = THREE.MathUtils.lerp(camTransition.startRoll, camTransition.endRoll, ease);
+    if (camTransition) {
+      camTransition.progress = Math.min(1, camTransition.progress + dt * 3.5);
+      const t = camTransition.progress;
+      const ease = t * t * (3 - 2 * t);
+      camera.position.lerpVectors(camTransition.startPos, camTransition.endPos, ease);
+      orbit.target.lerpVectors(camTransition.startTarget, camTransition.endTarget, ease);
+      camera.fov = THREE.MathUtils.lerp(camTransition.startFov, camTransition.endFov, ease);
+      camera.updateProjectionMatrix();
+      orbit.update();
+      if (camTransition.endRoll !== 0 || camTransition.startRoll !== 0) {
+        camera.rotation.z = THREE.MathUtils.lerp(camTransition.startRoll, camTransition.endRoll, ease);
+      }
+      if (t >= 1) camTransition = null;
+    } else if (!cameraMount) {
+      orbit.update();
     }
-    if (t >= 1) camTransition = null;
-  } else {
-    orbit.update();
-  }
 
-  renderer.render(scene, camera);
+    renderer.render(scene, camera);
+  }
 }
 requestAnimationFrame(animate);
