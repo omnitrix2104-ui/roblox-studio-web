@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roblox Studio Web — World &amp; Shorts Animator</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top Studio Title & Ribbon -->
+    <header class="studio-header">
+      <div class="title-bar">
+        <div class="title-left">
+          <div class="studio-logo"></div>
+          <span class="title-text">Roblox Studio Web — Shorts Creator Place1</span>
+          <span class="badge-stud">1 Unit = 1 Stud (Exact Proportions)</span>
+        </div>
+        <div class="title-actions">
+          <button id="btn-export-json" class="top-pill" title="Save Scene JSON">Save Place</button>
+          <button id="btn-import-json" class="top-pill" title="Load Scene JSON">Load Place</button>
+          <input id="file-import-json" type="file" accept=".json" style="display:none" />
+          <button id="btn-shorts-mode" class="top-pill shorts-toggle" title="Toggle 9:16 YouTube Shorts Frame">
+            📱 9:16 Shorts Frame
+          </button>
+          <button id="btn-record-video" class="top-pill record-btn" title="Record Viewport / Shorts Video (.webm)">
+            ⏺ Record Video
+          </button>
+        </div>
+      </div>
+
+      <!-- Ribbon Tabs -->
+      <div class="ribbon-tabs">
+        <button class="ribbon-tab active" data-tab="home">HOME</button>
+        <button class="ribbon-tab" data-tab="model">MODEL</button>
+        <button class="ribbon-tab" data-tab="animator">ANIMATOR</button>
+        <button class="ribbon-tab" data-tab="lighting">VIEW &amp; LIGHTING</button>
+      </div>
+
+      <!-- Ribbon Toolbar -->
+      <div class="ribbon-bar" id="ribbon-home">
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="tool-btn active" data-tool="select" title="Select (Q)">
+              <span class="icon">↖</span><span>Select</span>
+            </button>
+            <button class="tool-btn" data-tool="move" title="Move (W)">
+              <span class="icon">✛</span><span>Move</span>
+            </button>
+            <button class="tool-btn" data-tool="scale" title="Scale (R)">
+              <span class="icon">⤢</span><span>Scale</span>
+            </button>
+            <button class="tool-btn" data-tool="rotate" title="Rotate (E)">
+              <span class="icon">↻</span><span>Rotate</span>
+            </button>
+          </div>
+          <div class="group-label">Tools</div>
+        </div>
+
+        <div class="ribbon-divider"></div>
+
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" id="btn-add-block" title="Insert Block Part (4x1x2 Studs)">
+              <span class="icon">⬛</span><span>Part</span>
+            </button>
+            <button class="action-btn" id="btn-add-sphere" title="Insert Sphere (4x4x4 Studs)">
+              <span class="icon">⚪</span><span>Sphere</span>
+            </button>
+            <button class="action-btn" id="btn-add-wedge" title="Insert Wedge (4x2x4 Studs)">
+              <span class="icon">◢</span><span>Wedge</span>
+            </button>
+            <button class="action-btn" id="btn-add-cylinder" title="Insert Cylinder (2x4x2 Studs)">
+              <span class="icon">⬭</span><span>Cylinder</span>
+            </button>
+            <button class="action-btn" id="btn-add-cornerwedge" title="Insert CornerWedge (2x2x2 Studs)">
+              <span class="icon">🔺</span><span>Corner</span>
+            </button>
+          </div>
+          <div class="group-label">Insert Part (Exact Studs)</div>
+        </div>
+
+        <div class="ribbon-divider"></div>
+
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" id="btn-add-noob" title="Spawn Classic R6 Noob (5 Studs tall)">
+              <span class="icon">🧑</span><span>Noob R6</span>
+            </button>
+            <button class="action-btn" id="btn-add-dummy" title="Spawn Grey R6 Dummy (5 Studs tall)">
+              <span class="icon">🤖</span><span>Dummy R6</span>
+            </button>
+            <button class="action-btn" id="btn-add-bubble" title="Spawn Floating Speech Bubble / Tag">
+              <span class="icon">💬</span><span>Text Tag</span>
+            </button>
+          </div>
+          <div class="group-label">Characters &amp; UI</div>
+        </div>
+
+        <div class="ribbon-divider"></div>
+
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" id="btn-duplicate" title="Duplicate (Ctrl+D)">
+              <span class="icon">⧉</span><span>Duplicate</span>
+            </button>
+            <button class="action-btn danger" id="btn-delete" title="Delete (Del)">
+              <span class="icon">🗑</span><span>Delete</span>
+            </button>
+            <label class="snap-control" title="Stud Snap Increment">
+              <span>Stud Snap</span>
+              <select id="select-snap">
+                <option value="1" selected>1 Stud</option>
+                <option value="0.5">0.5 Stud</option>
+                <option value="0.2">0.2 Stud</option>
+                <option value="0">Off</option>
+              </select>
+            </label>
+          </div>
+          <div class="group-label">Edit &amp; Grid</div>
+        </div>
+
+        <div class="ribbon-divider"></div>
+
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="play-btn" id="btn-play-anim" title="Play / Pause Animation Timeline">
+              <span class="icon">▶</span><span>Play</span>
+            </button>
+            <button class="action-btn" id="btn-reset-cam" title="Reset Camera">
+              <span class="icon">🎥</span><span>Reset Cam</span>
+            </button>
+          </div>
+          <div class="group-label">Playback</div>
+        </div>
+      </div>
+
+      <!-- MODEL TAB -->
+      <div class="ribbon-bar hidden" id="ribbon-model">
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn accent" id="btn-load-city"><span>🏙️ Premade City</span></button>
+            <button class="action-btn" data-preset="obby-stage"><span>🏁 Obby Stage</span></button>
+            <button class="action-btn" data-preset="kill-brick"><span>🟥 Kill Brick</span></button>
+            <button class="action-btn" data-preset="spawn-pad"><span>🌀 SpawnLocation</span></button>
+            <button class="action-btn" data-preset="stairs"><span>🪜 Stud Stairs</span></button>
+            <button class="action-btn" data-preset="house-prop"><span>🏠 Mini House</span></button>
+            <button class="action-btn" data-preset="tree-prop"><span>🌳 Classic Tree</span></button>
+            <button class="action-btn" data-preset="car-prop"><span>🚗 Blocky Car</span></button>
+          </div>
+          <div class="group-label">Trending Shorts Kits</div>
+        </div>
+      </div>
+
+      <!-- ANIMATOR TAB -->
+      <div class="ribbon-bar hidden" id="ribbon-animator">
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" data-rig-anim="idle"><span>🧍 Idle</span></button>
+            <button class="action-btn" data-rig-anim="walk"><span>🚶 Walk</span></button>
+            <button class="action-btn" data-rig-anim="run"><span>🏃 Run</span></button>
+            <button class="action-btn" data-rig-anim="jump"><span>🦘 Jump</span></button>
+            <button class="action-btn" data-rig-anim="wave"><span>👋 Wave</span></button>
+            <button class="action-btn" data-rig-anim="dance"><span>🕺 Dance</span></button>
+            <button class="action-btn" data-rig-anim="ragdoll"><span>💥 Fall</span></button>
+          </div>
+          <div class="group-label">R6 Rig Animation Presets (Select a Rig)</div>
+        </div>
+        <div class="ribbon-divider"></div>
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn accent" id="btn-add-keyframe"><span>◆ Add Keyframe</span></button>
+            <button class="action-btn" id="btn-clear-keyframes"><span>🧹 Clear Keys</span></button>
+          </div>
+          <div class="group-label">Keyframe Timeline</div>
+        </div>
+      </div>
+
+      <!-- VIEW & LIGHTING TAB -->
+      <div class="ribbon-bar hidden" id="ribbon-lighting">
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" data-sky="day"><span>☀️ Classic Day</span></button>
+            <button class="action-btn" data-sky="sunset"><span>🌅 Sunset</span></button>
+            <button class="action-btn" data-sky="night"><span>🌙 Night</span></button>
+            <button class="action-btn" data-sky="neon"><span>🌌 Neon Void</span></button>
+          </div>
+          <div class="group-label">Sky &amp; Atmosphere</div>
+        </div>
+        <div class="ribbon-divider"></div>
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" id="btn-toggle-grid"><span># Stud Grid</span></button>
+            <button class="action-btn" id="btn-cam-front"><span>Front Cam</span></button>
+            <button class="action-btn" id="btn-cam-side"><span>Side Cam</span></button>
+            <button class="action-btn" id="btn-cam-top"><span>Top Cam</span></button>
+          </div>
+          <div class="group-label">Camera Views</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Studio Workspace -->
+    <main class="studio-main">
+      <!-- Left: Toolbox -->
+      <aside class="panel panel-left">
+        <div class="panel-header">
+          <span>Toolbox</span>
+          <span class="panel-sub">Studio Assets</span>
+        </div>
+        <div class="panel-body toolbox-body">
+          <div class="toolbox-section">
+            <div class="section-title">Basic Shapes (Exact Studs)</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" id="tb-block"><span>⬛</span>Block<small>4×1×2</small></button>
+              <button class="tb-card" id="tb-sphere"><span>⚪</span>Sphere<small>4×4×4</small></button>
+              <button class="tb-card" id="tb-wedge"><span>◢</span>Wedge<small>4×2×4</small></button>
+              <button class="tb-card" id="tb-cylinder"><span>⬭</span>Cylinder<small>2×4×2</small></button>
+              <button class="tb-card" id="tb-cornerwedge"><span>🔺</span>CornerWedge<small>2×2×2</small></button>
+            </div>
+          </div>
+
+          <div class="toolbox-section">
+            <div class="section-title">R6 Characters (5 Studs)</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" id="tb-noob"><span>🧑</span>Classic Noob<small>R6 Rig</small></button>
+              <button class="tb-card" id="tb-dummy"><span>🤖</span>Grey Dummy<small>R6 Rig</small></button>
+              <button class="tb-card" id="tb-bacon"><span>🥓</span>Bacon Hair<small>R6 Rig</small></button>
+              <button class="tb-card" id="tb-bubble"><span>💬</span>Text Bubble<small>Billboard</small></button>
+            </div>
+          </div>
+
+          <div class="toolbox-section">
+            <div class="section-title">YouTube Shorts Kits</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" id="tb-city"><span>🏙️</span>Premade City<small>Full Map</small></button>
+              <button class="tb-card" data-preset="obby-stage"><span>🏁</span>Obby Stage<small>12×1×12</small></button>
+              <button class="tb-card" data-preset="kill-brick"><span>🟥</span>Kill Brick<small>Neon</small></button>
+              <button class="tb-card" data-preset="spawn-pad"><span>🌀</span>SpawnPad<small>12×1×12</small></button>
+              <button class="tb-card" data-preset="stairs"><span>🪜</span>Stud Stairs<small>6 Steps</small></button>
+              <button class="tb-card" data-preset="house-prop"><span>🏠</span>Mini House<small>Storytime</small></button>
+              <button class="tb-card" data-preset="tree-prop"><span>🌳</span>Roblox Tree<small>Props</small></button>
+              <button class="tb-card" data-preset="car-prop"><span>🚗</span>Blocky Car<small>Vehicle</small></button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center: 3D Viewport + Timeline -->
+      <section class="viewport-column">
+        <div class="viewport-wrapper" id="viewport-wrapper">
+          <canvas id="studio-canvas"></canvas>
+
+          <!-- 9:16 YouTube Shorts Safe-Zone Overlay -->
+          <div id="shorts-overlay" class="shorts-overlay hidden">
+            <div class="shorts-frame" id="shorts-frame">
+              <div class="shorts-label">9:16 SHORTS CAMERA (1080×1920)</div>
+              <div class="shorts-safe-bottom">TikTok / Shorts UI Safe Zone</div>
+            </div>
+          </div>
+
+          <!-- Top-right Viewport HUD -->
+          <div class="viewport-hud">
+            <span id="hud-tool">Tool: Select</span>
+            <span id="hud-snap">Snap: 1 Stud</span>
+            <span id="hud-rec" class="hidden rec-indicator">● REC 00:00</span>
+          </div>
+
+          <!-- Bottom-left Controls Hint -->
+          <div class="viewport-hint">
+            Right-Drag: Orbit · Middle-Drag / Shift+Drag: Pan · Scroll: Zoom · Click: Select · Q/W/E/R: Tools
+          </div>
+        </div>
+
+        <!-- Bottom: Animator Timeline -->
+        <div class="timeline-panel">
+          <div class="timeline-header">
+            <div class="timeline-controls">
+              <button id="tl-play" class="tl-btn">▶ Play</button>
+              <button id="tl-stop" class="tl-btn">⏹ Stop</button>
+              <button id="tl-add-key" class="tl-btn accent">◆ Keyframe</button>
+              <label class="tl-loop">
+                <input type="checkbox" id="tl-loop-chk" checked /> Loop
+              </label>
+              <span id="tl-time-readout" class="tl-time">0.00s / 5.00s</span>
+            </div>
+            <div class="timeline-info" id="tl-selected-info">
+              Select a Part or R6 Rig limb to keyframe
+            </div>
+          </div>
+          <div class="timeline-track-wrap">
+            <input type="range" id="tl-scrubber" min="0" max="5" step="0.02" value="0" class="tl-scrubber" />
+            <div id="tl-keyframes-bar" class="tl-keyframes-bar"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Explorer + Properties -->
+      <aside class="panel panel-right">
+        <div class="explorer-pane">
+          <div class="panel-header">
+            <span>Explorer</span>
+            <span class="panel-sub">Workspace</span>
+          </div>
+          <div class="panel-body explorer-list" id="explorer-list"></div>
+        </div>
+
+        <div class="properties-pane">
+          <div class="panel-header">
+            <span>Properties</span>
+            <span class="panel-sub" id="prop-type">No Selection</span>
+          </div>
+          <div class="panel-body properties-body" id="properties-body">
+            <div class="empty-props">Click any Part, Rig, or Limb in the 3D Viewport or Explorer to edit its exact Stud dimensions &amp; properties.</div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
