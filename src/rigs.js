@@ -59,8 +59,8 @@ function createRobloxHeadGeometry() {
     new THREE.Vector2(0.0, 0.60)
   ];
   const geo = new THREE.LatheGeometry(pts, 28);
-  // Rotate so u = 0.5 faces +Z directly toward the camera
-  geo.rotateY(-Math.PI / 2);
+  // In Three.js LatheGeometry, u=0.5 (phi=PI) lies at -Z; rotate by PI so the face points +Z (front)
+  geo.rotateY(Math.PI);
   return geo;
 }
 

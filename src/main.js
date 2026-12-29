@@ -12,6 +12,7 @@ import { AudioTrackManager, AUDIO_TRACKS } from './audio.js';
 import { CaptionManager } from './captions.js';
 import { UndoManager } from './undo.js';
 import { ShortsVideoRecorder, selectBestRecorderMimeType } from './recorder.js';
+import { saveAutosave, getAutosaveMeta, loadAutosave, clearAutosave } from './autosave.js';
 
 // --- Stable ID generator for Save/Load Place & Undo/Redo ---
 let stableIdCounter = 1;
@@ -29,10 +30,17 @@ function getRefForObject(obj) {
   if (obj.userData?.isRobloxLimb && obj.userData?.parentRig) {
     return { rootId: ensurePlaceId(obj.userData.parentRig), limbName: obj.name, childPath: null };
   }
-  // Walk up to workspace child to build nested child path if needed
+  // Walk up to detect limb ancestor or workspace root
   const path = [];
   let cur = obj;
   while (cur && cur.parent && cur.parent !== workspace) {
+    if (cur.userData?.isRobloxLimb && cur.userData?.parentRig) {
+      return {
+        rootId: ensurePlaceId(cur.userData.parentRig),
+        limbName: cur.name,
+        childPath: path.length > 0 ? path : null
+      };
+    }
     path.unshift(cur.name);
     cur = cur.parent;
   }
@@ -45,19 +53,18 @@ function resolveObjectByRef(ref) {
   const root = workspace.children.find((o) => o.userData?.placeId === ref.rootId)
     || workspace.children.find((o) => o.name === ref.rootId);
   if (!root) return null;
+  let cur = root;
   if (ref.limbName && root.userData?.limbs?.[ref.limbName]) {
-    return root.userData.limbs[ref.limbName];
+    cur = root.userData.limbs[ref.limbName];
   }
   if (Array.isArray(ref.childPath) && ref.childPath.length > 0) {
-    let cur = root;
     for (const seg of ref.childPath) {
       const next = cur.children.find((c) => c.name === seg);
       if (!next) return null;
       cur = next;
     }
-    return cur;
   }
-  return root;
+  return cur;
 }
 
 // --- Scene & Renderer Setup ---
@@ -161,12 +168,34 @@ let cameraMount = null; // { targetRef, label, localOffset, localLookAt }
 let activeShotId = null;
 let pendingAudioImportTrack = 'voice';
 let dragUndoSnapshot = null;
+let isDirty = false;
+let lastExportBadgeText = '';
 
-// Show detected recording format spec in title bar
+function markDirty() {
+  isDirty = true;
+  const saveBtn = document.getElementById('btn-export-json');
+  if (saveBtn) saveBtn.classList.add('dirty');
+}
+
+function clearDirty() {
+  isDirty = false;
+  const saveBtn = document.getElementById('btn-export-json');
+  if (saveBtn) saveBtn.classList.remove('dirty');
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (isDirty) {
+    e.preventDefault();
+    e.returnValue = '';
+    return '';
+  }
+});
+
+// Show detected recording format spec in title bar (no fake bitrate before export!)
 const detectedSpec = selectBestRecorderMimeType();
 const specBadge = document.getElementById('rec-format-badge');
 if (specBadge) {
-  specBadge.textContent = `1080×1920 · 30fps · 14 Mbps · ${detectedSpec.ext.toUpperCase()}`;
+  specBadge.textContent = `1080×1920 · 30fps · ${detectedSpec.ext.toUpperCase()}`;
   specBadge.title = `Recording Format: ${detectedSpec.label}`;
 }
 
@@ -184,6 +213,7 @@ transform.addEventListener('dragging-changed', (e) => {
     if (dragUndoSnapshot) {
       undoMgr.push(dragUndoSnapshot);
       dragUndoSnapshot = null;
+      markDirty();
       updateUndoButtons();
     }
   }
@@ -319,6 +349,36 @@ function serializeObjectNode(obj) {
       .map((c) => serializeObjectNode(c));
   }
 
+  // Serialize props attached to an R6 rig root or its named limbs
+  if (base.isR6Rig && obj.userData?.limbs) {
+    const attached = [];
+    // Props attached directly to rig root (non-limb roblox objects)
+    obj.children.forEach((c) => {
+      if (!c.userData?.isRobloxLimb && c.userData?.isRobloxObject) {
+        attached.push({ limbName: null, node: serializeObjectNode(c) });
+      }
+    });
+    // Props attached to named limbs
+    Object.entries(obj.userData.limbs).forEach(([limbName, limbObj]) => {
+      limbObj.children.forEach((c) => {
+        if (c.userData?.isRobloxObject) {
+          attached.push({ limbName, node: serializeObjectNode(c) });
+        }
+      });
+    });
+    if (attached.length > 0) base.attachedProps = attached;
+  }
+
+  // Serialize props attached to a regular Part mesh
+  if (!base.isR6Rig && obj.isMesh && obj.children.length > 0) {
+    const attachedMeshChildren = obj.children
+      .filter((c) => c.userData?.isRobloxObject)
+      .map((c) => serializeObjectNode(c));
+    if (attachedMeshChildren.length > 0) {
+      base.children = attachedMeshChildren;
+    }
+  }
+
   // Capture custom decal/sign flags
   if (obj.name.startsWith('Sign_')) {
     base.isSign = true;
@@ -337,6 +397,18 @@ function deserializeObjectNode(it) {
     obj = createR6Rig(it.rigPreset || 'Noob', it.position || [0, 0, 0]);
     obj.userData.activeAnim = it.activeAnim || 'idle';
     if (it.faceType) setRigFace(obj, it.faceType);
+    if (Array.isArray(it.attachedProps)) {
+      it.attachedProps.forEach((entry) => {
+        const propObj = deserializeObjectNode(entry.node);
+        if (!propObj) return;
+        propObj.userData.isAttachedProp = true;
+        if (entry.limbName && obj.userData.limbs?.[entry.limbName]) {
+          obj.userData.limbs[entry.limbName].add(propObj);
+        } else {
+          obj.add(propObj);
+        }
+      });
+    }
   } else if (it.shape === 'TextBubble') {
     obj = createTextBubble(it.bubbleText || 'Hello!', it.position || [0, 6, 0]);
   } else if (it.className === 'Model' && Array.isArray(it.children)) {
@@ -376,15 +448,22 @@ function deserializeObjectNode(it) {
       signPlane.position.z = 0.51;
       obj.add(signPlane);
     }
+    if (Array.isArray(it.children)) {
+      it.children.forEach((childData) => {
+        const childObj = deserializeObjectNode(childData);
+        if (childObj) {
+          childObj.userData.isAttachedProp = true;
+          obj.add(childObj);
+        }
+      });
+    }
   }
 
   obj.name = it.name || obj.name;
   if (it.rotation) {
     obj.rotation.set(it.rotation[0], it.rotation[1], it.rotation[2]);
   }
-  if (it.scale && !it.isR6Rig && it.shape !== 'TextBubble') {
-    obj.scale.set(it.scale[0], it.scale[1], it.scale[2]);
-  } else if (it.scale && (it.isR6Rig || it.shape === 'TextBubble')) {
+  if (it.scale) {
     obj.scale.set(it.scale[0], it.scale[1], it.scale[2]);
   }
   if (it.visible !== undefined) {
@@ -423,6 +502,7 @@ function captureSnapshot(includeAudioData = false) {
 
 function pushUndo() {
   undoMgr.push(captureSnapshot(false));
+  markDirty();
   updateUndoButtons();
 }
 
@@ -635,14 +715,17 @@ function renderExplorer() {
   const list = document.getElementById('explorer-list');
   list.innerHTML = '';
 
-  const appendNode = (obj, isChild = false) => {
+  const appendNode = (obj, depth = 0) => {
+    const isChild = depth > 0;
     const row = document.createElement('div');
     row.className = `exp-item${isChild ? ' child' : ''}${selectedObject === obj ? ' selected' : ''}`;
+    if (depth > 1) row.style.paddingLeft = `${10 + depth * 12}px`;
 
     const left = document.createElement('div');
     left.className = 'exp-left';
     const hasKeys = animator.hasTrack(obj) ? ' ◆' : '';
-    left.innerHTML = `<span>${getIconFor(obj)}</span><span>${obj.name}${hasKeys}</span>`;
+    const linkBadge = obj.userData?.isAttachedProp ? '🔗 ' : '';
+    left.innerHTML = `<span>${getIconFor(obj)}</span><span>${linkBadge}${obj.name}${hasKeys}</span>`;
     row.appendChild(left);
 
     const actions = document.createElement('div');
@@ -660,7 +743,7 @@ function renderExplorer() {
     };
     actions.appendChild(visBtn);
 
-    if (!isChild) {
+    if (!obj.userData?.isRobloxLimb) {
       const delBtn = document.createElement('button');
       delBtn.textContent = '✕';
       delBtn.title = 'Delete';
@@ -675,16 +758,14 @@ function renderExplorer() {
     row.onclick = () => selectObject(obj);
     list.appendChild(row);
 
-    if (!isChild && (obj.userData?.isR6Rig || obj.userData?.className === 'Model')) {
-      obj.children.forEach((child) => {
-        if (child.userData?.isRobloxLimb || child.userData?.isRobloxObject) {
-          appendNode(child, true);
-        }
-      });
-    }
+    obj.children.forEach((child) => {
+      if (child.userData?.isRobloxLimb || child.userData?.isRobloxObject) {
+        appendNode(child, depth + 1);
+      }
+    });
   };
 
-  workspace.children.forEach((obj) => appendNode(obj, false));
+  workspace.children.forEach((obj) => appendNode(obj, 0));
 }
 
 // --- Properties UI ---
@@ -744,6 +825,79 @@ function renderProperties() {
   visWrap.appendChild(visChk);
   visWrap.appendChild(visTxt);
   addRow('Visible', visWrap);
+
+  // Attach To (parent prop to a rig, named limb, or part — preserves world transform!)
+  if (!obj.userData?.isRobloxLimb) {
+    const attachSel = document.createElement('select');
+    attachSel.className = 'prop-select';
+    attachSel.id = 'prop-attach-select';
+
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'None (Workspace)';
+    attachSel.appendChild(noneOpt);
+
+    const isDescendantOf = (candidate, ancestor) => {
+      let cur = candidate;
+      while (cur) {
+        if (cur === ancestor) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+
+    const currentParentRef = obj.parent && obj.parent !== workspace ? getRefForObject(obj.parent) : null;
+    const currentParentKey = currentParentRef ? JSON.stringify(currentParentRef) : '';
+
+    workspace.children.forEach((candidate) => {
+      if (candidate === obj || isDescendantOf(candidate, obj)) return;
+      ensurePlaceId(candidate);
+      if (candidate.userData?.isR6Rig && candidate.userData.limbs) {
+        const rootRef = JSON.stringify({ rootId: candidate.userData.placeId, limbName: null, childPath: null });
+        const rootOpt = document.createElement('option');
+        rootOpt.value = rootRef;
+        rootOpt.textContent = `${candidate.name} (Rig Root)`;
+        if (currentParentKey === rootRef) rootOpt.selected = true;
+        attachSel.appendChild(rootOpt);
+
+        ['Head', 'Torso', 'LeftArm', 'RightArm', 'LeftLeg', 'RightLeg'].forEach((limbName) => {
+          if (!candidate.userData.limbs[limbName]) return;
+          const limbRef = JSON.stringify({ rootId: candidate.userData.placeId, limbName, childPath: null });
+          const opt = document.createElement('option');
+          opt.value = limbRef;
+          opt.textContent = `${candidate.name} → ${limbName}`;
+          if (currentParentKey === limbRef) opt.selected = true;
+          attachSel.appendChild(opt);
+        });
+      } else if (candidate.userData?.isRobloxObject) {
+        const refStr = JSON.stringify({ rootId: candidate.userData.placeId, limbName: null, childPath: null });
+        const opt = document.createElement('option');
+        opt.value = refStr;
+        opt.textContent = candidate.name;
+        if (currentParentKey === refStr) opt.selected = true;
+        attachSel.appendChild(opt);
+      }
+    });
+
+    attachSel.onchange = () => {
+      pushUndo();
+      if (!attachSel.value) {
+        workspace.attach(obj);
+        obj.userData.isAttachedProp = false;
+      } else {
+        const targetRef = JSON.parse(attachSel.value);
+        const targetObj = resolveObjectByRef(targetRef);
+        if (targetObj && !isDescendantOf(targetObj, obj)) {
+          targetObj.attach(obj);
+          obj.userData.isAttachedProp = true;
+        }
+      }
+      selectionBox.update();
+      renderExplorer();
+      renderProperties();
+    };
+    addRow('Attach To', attachSel);
+  }
 
   // Position (Studs)
   const posWrap = document.createElement('div');
@@ -929,14 +1083,50 @@ function deleteObject(obj) {
   renderTimelineBar();
 }
 
+function reassignPlaceIdsRecursive(node) {
+  node.placeId = `obj_${stableIdCounter++}`;
+  if (Array.isArray(node.children)) {
+    node.children.forEach((c) => reassignPlaceIdsRecursive(c));
+  }
+  if (Array.isArray(node.attachedProps)) {
+    node.attachedProps.forEach((ap) => {
+      if (ap.node) reassignPlaceIdsRecursive(ap.node);
+    });
+  }
+}
+
+function copyKeyframesRecursive(srcObj, dstObj, isRoot = false) {
+  if (!srcObj || !dstObj) return;
+  const offset = isRoot ? new THREE.Vector3(2, 0, 0) : null;
+  animator.copyTrack(srcObj, dstObj, offset);
+
+  if (srcObj.userData?.isR6Rig && dstObj.userData?.limbs) {
+    Object.entries(srcObj.userData.limbs).forEach(([limbName, srcLimb]) => {
+      const dstLimb = dstObj.userData.limbs[limbName];
+      if (dstLimb) {
+        copyKeyframesRecursive(srcLimb, dstLimb, false);
+      }
+    });
+  } else {
+    srcObj.children.forEach((srcChild) => {
+      if (!srcChild.userData?.isRobloxObject) return;
+      const dstChild = dstObj.children.find((c) => c.name === srcChild.name);
+      if (dstChild) {
+        copyKeyframesRecursive(srcChild, dstChild, false);
+      }
+    });
+  }
+}
+
 function duplicateSelected() {
   if (!selectedObject || selectedObject.parent !== workspace) return;
   pushUndo();
   const data = serializeObjectNode(selectedObject);
-  data.placeId = `obj_${stableIdCounter++}`;
+  reassignPlaceIdsRecursive(data);
   data.name = `${selectedObject.name}_Copy`;
   data.position[0] += 2;
   const clone = deserializeObjectNode(data);
+  copyKeyframesRecursive(selectedObject, clone, true);
   workspace.add(clone);
   selectObject(clone);
 }
@@ -1248,12 +1438,12 @@ function updatePlaybackFrame({ forceFollowShots = false } = {}) {
 
   const shouldFollowShots = forceFollowShots || (shotMgr.followShots && isPlaying && shotMgr.getAll().length > 0);
   if (shouldFollowShots) {
-    const activeShot = shotMgr.getShotAtTime(playTime);
+    const { shot: activeShot, prevShot } = shotMgr.getShotContextAtTime(playTime);
     if (activeShot) {
       if (activeShot.id !== activeShotId) {
         activeShotId = activeShot.id;
       }
-      shotMgr.applyShotToCamera(activeShot, camera, orbit.target, resolveObjectByRef);
+      shotMgr.applyShotToCamera(activeShot, camera, orbit.target, resolveObjectByRef, prevShot, playTime, 30);
       updateShotHud(activeShot);
     } else {
       activeShotId = null;
@@ -1420,6 +1610,51 @@ function renderShotsList() {
     };
     outLbl.appendChild(outInp);
     row.appendChild(outLbl);
+
+    const transLbl = document.createElement('label');
+    transLbl.className = 'tl-inline-label';
+    transLbl.title = 'Transition from previous shot into this shot';
+    const transSel = document.createElement('select');
+    transSel.className = 'tl-select';
+    [
+      { v: 'cut', l: 'Cut' },
+      { v: 'linear', l: 'Linear' },
+      { v: 'ease-in', l: 'Ease In' },
+      { v: 'ease-out', l: 'Ease Out' },
+      { v: 'ease-in-out', l: 'Ease In-Out' }
+    ].forEach(({ v, l }) => {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = l;
+      if ((shot.transition || 'cut') === v) opt.selected = true;
+      transSel.appendChild(opt);
+    });
+    const framesInp = document.createElement('input');
+    framesInp.type = 'number';
+    framesInp.className = 'tl-num-input';
+    framesInp.style.width = '44px';
+    framesInp.min = '0';
+    framesInp.max = '300';
+    framesInp.step = '1';
+    framesInp.value = String(shot.transitionFrames || 0);
+    framesInp.title = 'Transition duration in frames (at 30 fps)';
+    framesInp.disabled = (shot.transition || 'cut') === 'cut';
+
+    transSel.onchange = () => {
+      pushUndo();
+      const mode = transSel.value;
+      const nextFrames = mode === 'cut' ? 0 : (shot.transitionFrames > 0 ? shot.transitionFrames : 15);
+      shotMgr.updateShot(shot.id, { transition: mode, transitionFrames: nextFrames });
+      framesInp.value = String(nextFrames);
+      framesInp.disabled = mode === 'cut';
+    };
+    framesInp.onchange = () => {
+      pushUndo();
+      shotMgr.updateShot(shot.id, { transitionFrames: parseInt(framesInp.value, 10) || 0 });
+    };
+    transLbl.appendChild(transSel);
+    transLbl.appendChild(framesInp);
+    row.appendChild(transLbl);
 
     const previewBtn = document.createElement('button');
     previewBtn.className = 'tl-btn mini';
@@ -1928,33 +2163,41 @@ document.getElementById('btn-shorts-mode').onclick = (e) => {
   updateCaptionPreview(playTime);
 };
 
-// --- Native 1080x1920 @ 30fps, 14 Mbps Video Recording (with Shot Cuts, Audio & Captions) ---
+// --- Fixed-Step 1080x1920 @ 30fps Video Export (WebCodecs MP4 + Offline Audio + Eased Shot Moves + Captions) ---
 const btnRecord = document.getElementById('btn-record-video');
 const recHud = document.getElementById('hud-rec');
 
 btnRecord.onclick = async () => {
   if (!recorder.isRecording) {
     setPlayState(false);
-    await audioMgr.resume();
 
     const duration = animator.duration;
     const hasShots = shotMgr.getAll().length > 0;
     const savedSelVis = selectionBox.visible;
     const savedTransformVis = transform.getHelper().visible;
     const savedCapPreviewDisplay = document.getElementById('caption-preview-layer').style.display;
+    const totalFrames = Math.max(1, Math.round(duration * 30));
 
     btnRecord.classList.add('recording');
-    btnRecord.textContent = '⏹ Stop & Save';
+    btnRecord.textContent = '⏹ Cancel Export';
     recHud.classList.remove('hidden');
+    recHud.textContent = `● Preparing audio...`;
+    specBadge.textContent = `Rendering 0/${totalFrames}f @ 30fps`;
 
-    // Sync audio playback starting cleanly at t=0
+    // Render all 3 audio tracks + voice-triggered music ducking offline at 48kHz stereo
+    let offlineAudioBuffer = null;
+    try {
+      offlineAudioBuffer = await audioMgr.renderOffline(duration, 48000);
+    } catch (err) {
+      console.warn('Offline audio render skipped:', err);
+    }
+
     playTime = 0;
     scrubber.value = '0';
-    await audioMgr.playFrom(0, duration);
 
-    const fmt = recorder.start({
+    await recorder.start({
       duration,
-      audioStream: audioMgr.getAudioStream(),
+      audioBuffer: offlineAudioBuffer,
       cameraSource: camera,
       beforeRender: () => {
         selectionBox.visible = false;
@@ -1969,7 +2212,6 @@ btnRecord.onclick = async () => {
         btnRecord.classList.remove('recording');
         btnRecord.textContent = '⏺ Record Video';
         recHud.classList.add('hidden');
-        audioMgr.stop();
       },
       prepareFrame: (t, recordCamera) => {
         playTime = t;
@@ -1978,11 +2220,10 @@ btnRecord.onclick = async () => {
 
         evaluateSceneAt(t);
 
-        // Recording plays saved shots in order (hard cuts)
         if (hasShots) {
-          const activeShot = shotMgr.getShotAtTime(t);
+          const { shot: activeShot, prevShot } = shotMgr.getShotContextAtTime(t);
           if (activeShot) {
-            shotMgr.applyShotToCamera(activeShot, recordCamera, null, resolveObjectByRef);
+            shotMgr.applyShotToCamera(activeShot, recordCamera, null, resolveObjectByRef, prevShot, t, 30);
             recordCamera.aspect = 1080 / 1920;
             recordCamera.updateProjectionMatrix();
             updateShotHud(activeShot);
@@ -2009,31 +2250,26 @@ btnRecord.onclick = async () => {
           captionWord: captionMgr.getActiveWord(t)
         };
       },
-      onTick: (sec, total) => {
-        const s = Math.floor(sec);
-        const mm = String(Math.floor(s / 60)).padStart(2, '0');
-        const ss = String(s % 60).padStart(2, '0');
-        recHud.textContent = `● REC 1080×1920 ${mm}:${ss} / ${Math.floor(total)}s`;
+      onTick: (sec, total, frameIdx, frameTotal) => {
+        const pct = Math.round((frameIdx / frameTotal) * 100);
+        recHud.textContent = `● RENDER 1080×1920 · ${frameIdx}/${frameTotal}f (${pct}%)`;
+        specBadge.textContent = `Exporting ${sec.toFixed(1)}s / ${total.toFixed(1)}s · 30fps`;
       },
-      onStop: ({ ext, sizeBytes }) => {
-        const mb = (sizeBytes / (1024 * 1024)).toFixed(1);
-        specBadge.textContent = `Saved .${ext} (${mb} MB) · 1080×1920`;
-        setTimeout(() => {
-          specBadge.textContent = `1080×1920 · 30fps · 14 Mbps · ${detectedSpec.ext.toUpperCase()}`;
-        }, 5000);
+      onStop: ({ ext, sizeBytes, frameCount, fps, measuredMbps }) => {
+        const mb = (sizeBytes / (1024 * 1024)).toFixed(2);
+        const mbps = measuredMbps.toFixed(2);
+        lastExportBadgeText = `Saved .${ext} · ${mb} MB · ${mbps} Mbps · ${frameCount}f @ ${fps}fps`;
+        specBadge.textContent = lastExportBadgeText;
+        specBadge.title = `Measured output: ${mb} MB, ${frameCount} frames, ${(frameCount / fps).toFixed(2)}s, ${mbps} Mbps`;
       }
     });
-
-    if (fmt) {
-      specBadge.textContent = `REC ${fmt.label} · 1080×1920`;
-    }
   } else {
     recorder.stop();
   }
 };
 
-// --- Save / Load Place (Complete v2 format including shots, shot list, audio, keyframes, captions) ---
-document.getElementById('btn-export-json').onclick = () => {
+// --- Save / Load Place (Complete v2 format including shots, shot list, audio, keyframes, captions, attached props) ---
+document.getElementById('btn-export-json').onclick = async () => {
   const payload = captureSnapshot(true); // includes base64 audio clips!
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -2042,6 +2278,8 @@ document.getElementById('btn-export-json').onclick = () => {
   a.download = 'roblox-place.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
+  clearDirty();
+  await clearAutosave();
 };
 
 document.getElementById('btn-import-json').onclick = () => document.getElementById('file-import-json').click();
@@ -2053,10 +2291,52 @@ document.getElementById('file-import-json').onchange = async (e) => {
     const data = JSON.parse(await file.text());
     pushUndo();
     await applySnapshot(data, { decodeAudio: true });
+    clearDirty();
+    await clearAutosave();
   } catch (err) {
     alert(`Failed to load place file: ${err.message || err}`);
   }
 };
+
+// --- 30-Second IndexedDB Autosave & Reload Recovery Banner ---
+setInterval(() => {
+  if (isDirty && !recorder.isRecording) {
+    saveAutosave(captureSnapshot(true));
+  }
+}, 30_000);
+
+window.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && isDirty && !recorder.isRecording) {
+    saveAutosave(captureSnapshot(true));
+  }
+});
+
+(function checkAutosaveOnBoot() {
+  const meta = getAutosaveMeta();
+  if (!meta || !meta.savedAt) return;
+  const banner = document.getElementById('autosave-banner');
+  const txt = document.getElementById('autosave-banner-text');
+  const restoreBtn = document.getElementById('btn-autosave-restore');
+  const dismissBtn = document.getElementById('btn-autosave-dismiss');
+  if (!banner || !txt || !restoreBtn || !dismissBtn) return;
+
+  const when = new Date(meta.savedAt).toLocaleString();
+  txt.textContent = `Recovered unsaved autosave from ${when}.`;
+  banner.classList.remove('hidden');
+
+  restoreBtn.onclick = async () => {
+    const saved = await loadAutosave();
+    if (saved && saved.snapshot) {
+      await applySnapshot(saved.snapshot, { decodeAudio: true });
+      markDirty();
+    }
+    banner.classList.add('hidden');
+  };
+  dismissBtn.onclick = async () => {
+    await clearAutosave();
+    banner.classList.add('hidden');
+  };
+})();
 
 // --- Keyboard Shortcuts ---
 window.addEventListener('keydown', (e) => {

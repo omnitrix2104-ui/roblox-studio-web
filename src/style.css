@@ -410,10 +410,6 @@ html, body, #app {
   justify-content: center;
   z-index: 4;
 }
-.caption-preview-layer.shorts-active {
-  padding-top: 52px;
-  padding-bottom: 18px;
-}
 .caption-preview-box {
   position: relative;
   width: 100%;
@@ -424,6 +420,7 @@ html, body, #app {
 }
 .caption-preview-box.shorts-bounded {
   height: 100%;
+  max-width: 100%;
   width: auto;
   aspect-ratio: 9 / 16;
 }
@@ -447,7 +444,7 @@ html, body, #app {
   display: none;
 }
 
-/* 9:16 Shorts Safe-Zone Overlay */
+/* 9:16 Shorts Safe-Zone Overlay — exact full canvas height × 9/16 width matching Three.js vertical-FOV render */
 .shorts-overlay {
   position: absolute;
   inset: 0;
@@ -455,8 +452,6 @@ html, body, #app {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-top: 52px;
-  padding-bottom: 18px;
   background: rgba(0, 0, 0, 0.45);
   z-index: 3;
 }
@@ -464,33 +459,63 @@ html, body, #app {
 
 .shorts-frame {
   height: 100%;
+  max-width: 100%;
   aspect-ratio: 9 / 16;
   border: 2px solid #a78bfa;
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
   position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 
 .shorts-label {
+  position: absolute;
+  top: 56px;
+  left: 0;
+  right: 0;
   background: rgba(124, 58, 237, 0.85);
   color: #fff;
   font-size: 10px;
   font-weight: 700;
-  padding: 3px 6px;
+  padding: 2px 6px;
   text-align: center;
 }
 
 .shorts-safe-bottom {
   height: 22%;
-  border-top: 1px dashed rgba(255, 255, 255, 0.4);
+  border-top: 1px dashed rgba(255, 255, 255, 0.45);
   background: rgba(0, 0, 0, 0.2);
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.7);
   font-size: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* Autosave Recovery Banner */
+.autosave-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 12px;
+  background: #1e3a5f;
+  border-bottom: 1px solid #38bdf8;
+  color: #e0f2fe;
+  font-size: 11px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.autosave-banner.hidden { display: none; }
+.autosave-banner-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.top-pill.dirty::after {
+  content: ' •';
+  color: #fbbf24;
+  font-weight: 900;
 }
 
 .cam-quick-bar {

@@ -16,7 +16,7 @@
           <div class="studio-logo"></div>
           <span class="title-text">Roblox Studio Web — Shorts Creator Place1</span>
           <span class="badge-stud">1 Unit = 1 Stud</span>
-          <span id="rec-format-badge" class="badge-rec-spec" title="Native export specification">1080×1920 · 30fps · 14 Mbps</span>
+          <span id="rec-format-badge" class="badge-rec-spec" title="Native fixed-step export specification">1080×1920 · 30fps · MP4</span>
         </div>
         <div class="title-actions">
           <button id="btn-undo" class="top-pill" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
@@ -27,7 +27,7 @@
           <button id="btn-shorts-mode" class="top-pill shorts-toggle" title="Toggle 9:16 YouTube Shorts Frame">
             📱 9:16 Shorts Frame
           </button>
-          <button id="btn-record-video" class="top-pill record-btn" title="Render natively at 1080×1920, 30fps, 14 Mbps with audio &amp; captions">
+          <button id="btn-record-video" class="top-pill record-btn" title="Fixed-step 1080×1920 @ 30fps export with audio &amp; captions">
             ⏺ Record Video
           </button>
         </div>
@@ -221,6 +221,15 @@
         </div>
       </div>
     </header>
+
+    <!-- Autosave Recovery Banner -->
+    <div id="autosave-banner" class="autosave-banner hidden">
+      <span id="autosave-banner-text">Unsaved autosave found.</span>
+      <div class="autosave-banner-actions">
+        <button id="btn-autosave-restore" class="tl-btn accent mini">Restore</button>
+        <button id="btn-autosave-dismiss" class="tl-btn mini">Dismiss</button>
+      </div>
+    </div>
 
     <!-- Main Studio Workspace -->
     <main class="studio-main">

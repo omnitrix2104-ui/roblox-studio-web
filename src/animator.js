@@ -139,6 +139,28 @@ export class KeyframeAnimator {
     this.objectMap.delete(obj.uuid);
   }
 
+  copyTrack(srcObj, dstObj, posOffset = null) {
+    if (!srcObj || !dstObj) return 0;
+    const srcKeys = this.tracks.get(srcObj.uuid);
+    if (!srcKeys || srcKeys.length === 0) return 0;
+    this.objectMap.set(dstObj.uuid, dstObj);
+    const cloned = srcKeys.map((k) => {
+      const pos = k.pos.clone();
+      if (posOffset) pos.add(posOffset);
+      return {
+        time: k.time,
+        pos,
+        quat: k.quat.clone(),
+        scale: k.scale.clone(),
+        easing: k.easing || 'linear',
+        animState: k.animState ?? null,
+        visible: k.visible !== undefined ? k.visible : true
+      };
+    });
+    this.tracks.set(dstObj.uuid, cloned);
+    return cloned.length;
+  }
+
   evaluate(time) {
     for (const [uuid, keys] of this.tracks.entries()) {
       const obj = this.objectMap.get(uuid);

@@ -302,6 +302,70 @@ export class AudioTrackManager {
     }
   }
 
+  // Sample-accurate offline render of all 3 tracks + voice-triggered music ducking for fixed-step video export
+  async renderOffline(duration, sampleRate = 48000) {
+    const hasPlayable = this.clips.some((c) => this.buffers.has(c.id) && !this.trackMuted[c.track] && c.volume > 0);
+    if (!hasPlayable || duration <= 0) return null;
+
+    const totalSamples = Math.max(1, Math.ceil(duration * sampleRate));
+    const offline = new OfflineAudioContext(2, totalSamples, sampleRate);
+    const master = offline.createGain();
+    master.gain.value = 1.0;
+    master.connect(offline.destination);
+
+    const trackNodes = {};
+    AUDIO_TRACKS.forEach((track) => {
+      const g = offline.createGain();
+      g.gain.value = this.trackMuted[track] ? 0 : this.trackVolumes[track];
+      g.connect(master);
+      trackNodes[track] = g;
+    });
+
+    // Apply exact music ducking under voice
+    if (this.duckingEnabled && !this.trackMuted.music) {
+      const musicGainParam = trackNodes.music.gain;
+      const normalVol = this.trackVolumes.music;
+      const duckedVol = normalVol * Math.max(0.02, Math.min(1, this.duckLevel));
+      const voiceIntervals = this.getMergedVoiceIntervals(0, duration);
+      const attack = 0.08;
+      const release = 0.25;
+
+      const startsDucked = voiceIntervals.length > 0 && voiceIntervals[0][0] <= 0.01;
+      musicGainParam.setValueAtTime(startsDucked ? duckedVol : normalVol, 0);
+
+      for (const [vStart, vEnd] of voiceIntervals) {
+        if (vEnd <= 0) continue;
+        if (vStart > 0.01) {
+          musicGainParam.setValueAtTime(normalVol, Math.max(0, vStart - attack));
+          musicGainParam.linearRampToValueAtTime(duckedVol, Math.max(0, vStart));
+        }
+        musicGainParam.setValueAtTime(duckedVol, Math.min(duration, vEnd));
+        musicGainParam.linearRampToValueAtTime(normalVol, Math.min(duration, vEnd + release));
+      }
+    }
+
+    for (const clip of this.clips) {
+      const buffer = this.buffers.get(clip.id);
+      if (!buffer || this.trackMuted[clip.track]) continue;
+      const effDur = this.getEffectiveDuration(clip);
+      if (effDur <= 0 || clip.startTime >= duration) continue;
+
+      const source = offline.createBufferSource();
+      source.buffer = buffer;
+      const clipGain = offline.createGain();
+      clipGain.gain.value = clip.volume;
+      source.connect(clipGain);
+      clipGain.connect(trackNodes[clip.track]);
+
+      const playDur = Math.min(effDur, duration - clip.startTime, buffer.duration - clip.trimStart);
+      if (playDur > 0.005) {
+        source.start(clip.startTime, clip.trimStart, playDur);
+      }
+    }
+
+    return offline.startRendering();
+  }
+
   stop() {
     this.isPlaying = false;
     for (const item of this.activeSources) {
