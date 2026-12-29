@@ -8,6 +8,18 @@ import {
 let rigCounter = 1;
 
 export const RIG_PRESETS = {
+  Default: {
+    name: 'Character',
+    head: '#E8E6E0',
+    torso: '#D97B3B',     // plain orange tee (muted 30-60% sat)
+    leftArm: '#F0F0EB',   // white arms (no pure white)
+    rightArm: '#F0F0EB',
+    leftLeg: '#2D4D75',   // plain dark blue jeans
+    rightLeg: '#2D4D75',
+    hair: null,
+    clothing: 'classic',
+    face: 'smile'
+  },
   Noob: {
     name: 'Noob',
     head: '#F5CD30',
@@ -70,8 +82,8 @@ function createBaconHairMesh(colorHex = '#694028') {
   hairGroup.name = 'PalHair';
   const mat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(colorHex),
-    roughness: 0.72,
-    metalness: 0.02
+    roughness: 0.35,
+    metalness: 0.0
   });
 
   // Main hair cap
@@ -117,8 +129,8 @@ function makeLimbMat(colorHex, mapTex = null) {
   return new THREE.MeshStandardMaterial({
     color: mapTex ? 0xffffff : new THREE.Color(colorHex),
     map: mapTex || null,
-    roughness: 0.45,
-    metalness: 0.04
+    roughness: 0.28,
+    metalness: 0.0
   });
 }
 
@@ -285,28 +297,33 @@ export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
   if (canMove(LeftLeg)) LeftLeg.rotation.set(0, 0, 0);
   if (canMove(RightLeg)) RightLeg.rotation.set(0, 0, 0);
 
+  const deg = Math.PI / 180;
   if (anim === 'idle') {
-    const breathe = Math.sin(t * 2.2) * 0.04;
-    if (canMove(LeftArm)) LeftArm.rotation.z = -0.05 - breathe;
-    if (canMove(RightArm)) RightArm.rotation.z = 0.05 + breathe;
-    if (canMove(Head)) Head.rotation.y = Math.sin(t * 0.9) * 0.08;
+    // 2s loop, torso completely still (no chest breathing), 3° arm sway, 10° head turn
+    const phase = (t / 2.0) * Math.PI * 2;
+    if (canMove(LeftArm)) LeftArm.rotation.x = Math.sin(phase) * (3 * deg);
+    if (canMove(RightArm)) RightArm.rotation.x = -Math.sin(phase) * (3 * deg);
+    if (canMove(Head)) Head.rotation.y = Math.sin(phase) * (10 * deg);
   } else if (anim === 'walk') {
-    const s = Math.sin(t * 7);
-    if (canMove(LeftLeg)) LeftLeg.rotation.x = s * 0.65;
-    if (canMove(RightLeg)) RightLeg.rotation.x = -s * 0.65;
-    if (canMove(LeftArm)) LeftArm.rotation.x = -s * 0.55;
-    if (canMove(RightArm)) RightArm.rotation.x = s * 0.55;
-    if (canMove(Torso)) Torso.position.y = 3 + Math.abs(Math.cos(t * 7)) * 0.12;
+    // 0.8s full cycle, 25° arm swing opposite legs, 30° leg swing
+    const s = Math.sin((t / 0.8) * Math.PI * 2);
+    if (canMove(LeftLeg)) LeftLeg.rotation.x = s * (30 * deg);
+    if (canMove(RightLeg)) RightLeg.rotation.x = -s * (30 * deg);
+    if (canMove(LeftArm)) LeftArm.rotation.x = -s * (25 * deg);
+    if (canMove(RightArm)) RightArm.rotation.x = s * (25 * deg);
   } else if (anim === 'run') {
-    const s = Math.sin(t * 12);
-    if (canMove(LeftLeg)) LeftLeg.rotation.x = s * 1.05;
-    if (canMove(RightLeg)) RightLeg.rotation.x = -s * 1.05;
-    if (canMove(LeftArm)) LeftArm.rotation.x = -s * 0.95;
-    if (canMove(RightArm)) RightArm.rotation.x = s * 0.95;
-    if (canMove(Torso)) {
-      Torso.rotation.x = 0.15;
-      Torso.position.y = 3 + Math.abs(Math.cos(t * 12)) * 0.22;
-    }
+    // 0.5s cycle, 45° arm swing, 12° forward torso lean
+    const s = Math.sin((t / 0.5) * Math.PI * 2);
+    if (canMove(LeftLeg)) LeftLeg.rotation.x = s * (45 * deg);
+    if (canMove(RightLeg)) RightLeg.rotation.x = -s * (45 * deg);
+    if (canMove(LeftArm)) LeftArm.rotation.x = -s * (45 * deg);
+    if (canMove(RightArm)) RightArm.rotation.x = s * (45 * deg);
+    if (canMove(Torso)) Torso.rotation.x = 12 * deg;
+  } else if (anim === 'hold') {
+    // Hold object pose: right arm raised straight forward (-90° around X toward +Z front)
+    if (canMove(RightArm)) RightArm.rotation.x = -88 * deg;
+    if (canMove(LeftArm)) LeftArm.rotation.x = -12 * deg;
+    if (canMove(Head)) Head.rotation.x = 4 * deg;
   } else if (anim === 'jump') {
     const hop = Math.abs(Math.sin(t * 4));
     if (canMove(Torso)) Torso.position.y = 3 + hop * 1.2;

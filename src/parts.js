@@ -62,28 +62,28 @@ export function createRobloxMaterial(colorHex = '#A3A2A5', materialType = 'Plast
     return new THREE.MeshStandardMaterial({
       color,
       emissive: color,
-      emissiveIntensity: 1.4,
-      roughness: 0.2,
+      emissiveIntensity: 1.6,
+      roughness: 0.25,
       metalness: 0.0,
-      transparent,
-      opacity
+      transparent: false,
+      opacity: 1.0
     });
   }
 
   if (materialType === 'Glass') {
     return new THREE.MeshPhysicalMaterial({
       color,
-      roughness: 0.08,
-      metalness: 0.05,
+      roughness: 0.1,
+      metalness: 0.0,
       transparent: true,
-      opacity: Math.min(opacity, 0.45)
+      opacity: 0.35
     });
   }
 
   if (materialType === 'Metal') {
     return new THREE.MeshStandardMaterial({
       color,
-      roughness: 0.28,
+      roughness: 0.35,
       metalness: 0.85,
       transparent,
       opacity
@@ -93,20 +93,20 @@ export function createRobloxMaterial(colorHex = '#A3A2A5', materialType = 'Plast
   if (materialType === 'SmoothPlastic') {
     return new THREE.MeshStandardMaterial({
       color,
-      roughness: 0.35,
-      metalness: 0.05,
+      roughness: 0.28,
+      metalness: 0.0,
       transparent,
       opacity
     });
   }
 
-  // Default: Classic Roblox Plastic with stud texture
+  // Default: Flat matte Roblox Plastic (roughness 0.55, metalness 0, no normal/roughness maps)
   const studTex = createStudTexture(studRepeat[0], studRepeat[1], false);
   return new THREE.MeshStandardMaterial({
     color,
     map: studTex,
     roughness: 0.55,
-    metalness: 0.04,
+    metalness: 0.0,
     transparent,
     opacity
   });

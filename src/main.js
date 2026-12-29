@@ -13,6 +13,17 @@ import { CaptionManager } from './captions.js';
 import { UndoManager } from './undo.js';
 import { ShortsVideoRecorder, selectBestRecorderMimeType } from './recorder.js';
 import { saveAutosave, getAutosaveMeta, loadAutosave, clearAutosave } from './autosave.js';
+import { LightingController, createSkyGradientDome, PRACTICAL_GROUPS } from './lighting.js';
+import {
+  generateShirtUVTemplateDataUrl,
+  generatePantsUVTemplateDataUrl,
+  generateFaceTemplateDataUrl,
+  triggerDownloadDataUrl,
+  applyCustomShirtToRig,
+  applyCustomPantsToRig,
+  applyCustomFaceToRig
+} from './clothing.js';
+import { buildStoryStreet } from './story_street.js';
 
 // --- Stable ID generator for Save/Load Place & Undo/Redo ---
 let stableIdCounter = 1;
@@ -77,27 +88,40 @@ const renderer = new THREE.WebGLRenderer({
   preserveDrawingBuffer: true
 });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#7ec0ee');
-scene.fog = new THREE.Fog('#7ec0ee', 140, 420);
+scene.background = new THREE.Color(0.55, 0.72, 0.92);
+scene.fog = new THREE.FogExp2(new THREE.Color(0.55, 0.72, 0.92).getHex(), 0.010);
+
+const skyDome = createSkyGradientDome();
+scene.add(skyDome);
 
 const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 1000);
 camera.position.set(16, 12, 20);
 
-// --- Roblox Studio Lighting ---
-const hemiLight = new THREE.HemisphereLight('#ffffff', '#6b7280', 0.85);
+// --- Roblox Studio Lighting (1 sun + ambient fill, NO HDRI/envMap, zero post-grain/DOF/vignette) ---
+const hemiLight = new THREE.HemisphereLight(
+  new THREE.Color(0.55, 0.72, 0.92),
+  new THREE.Color(0.32, 0.36, 0.42),
+  0.45
+);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight('#fff8e7', 1.6);
+const sunLight = new THREE.DirectionalLight(new THREE.Color(1.0, 0.97, 0.9), 2.2);
 sunLight.position.set(45, 75, 35);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.bias = -0.0005;
+sunLight.shadow.normalBias = 0.02;
+sunLight.shadow.radius = 1.2;
 sunLight.shadow.camera.near = 5;
-sunLight.shadow.camera.far = 220;
-const d = 65;
+sunLight.shadow.camera.far = 260;
+const d = 90;
 sunLight.shadow.camera.left = -d;
 sunLight.shadow.camera.right = d;
 sunLight.shadow.camera.top = d;
@@ -152,8 +176,10 @@ const audioMgr = new AudioTrackManager();
 const captionMgr = new CaptionManager();
 const undoMgr = new UndoManager(50);
 const recorder = new ShortsVideoRecorder(renderer, scene);
+const lightingCtrl = new LightingController({ scene, renderer, sunLight, hemiLight, skyDome, workspace });
 
 // --- State ---
+let stepped15Fps = false;
 let selectedObject = null;
 let selectedKeyIndex = -1;
 let lastFocusArea = 'viewport'; // 'viewport' | 'timeline'
@@ -332,6 +358,9 @@ function serializeObjectNode(obj) {
     rigPreset: obj.userData?.rigPreset || null,
     faceType: obj.userData?.faceType || 'smile',
     activeAnim: obj.userData?.activeAnim || 'idle',
+    customShirtDataUrl: obj.userData?.customShirtDataUrl || null,
+    customPantsDataUrl: obj.userData?.customPantsDataUrl || null,
+    customFaceDataUrl: obj.userData?.customFaceDataUrl || null,
     bubbleText: obj.userData?.bubbleText || null,
     brickColor: obj.userData?.brickColor || '#A3A2A5',
     materialType: obj.userData?.materialType || 'Plastic',
@@ -485,6 +514,8 @@ function captureSnapshot(includeAudioData = false) {
     sky: currentSky,
     gridVisible: gridHelper.visible,
     loop: document.getElementById('tl-loop-chk').checked,
+    stepped15Fps,
+    lighting: lightingCtrl.serialize(),
     items: workspace.children.map((obj) => serializeObjectNode(obj)),
     timeline: animator.serialize(getRefForObject),
     shots: shotMgr.serialize(),
@@ -546,9 +577,20 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
     audioMgr.restoreMetadata(data.audio);
   }
 
-  if (data.sky) applySkyPreset(data.sky);
-  if (data.gridVisible !== undefined) gridHelper.visible = Boolean(data.gridVisible);
   if (data.loop !== undefined) document.getElementById('tl-loop-chk').checked = Boolean(data.loop);
+  if (data.stepped15Fps !== undefined) {
+    stepped15Fps = Boolean(data.stepped15Fps);
+    const stepChk = document.getElementById('tl-stepped-15-chk');
+    if (stepChk) stepChk.checked = stepped15Fps;
+  }
+  lightingCtrl.scanPracticals();
+  if (data.lighting) {
+    lightingCtrl.deserialize(data.lighting);
+    syncLightingReadout();
+  } else if (data.sky) {
+    applySkyPreset(data.sky);
+  }
+  if (data.gridVisible !== undefined) gridHelper.visible = Boolean(data.gridVisible);
 
   if (data.camera) {
     if (data.camera.mount) {
@@ -586,6 +628,7 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
 
   renderExplorer();
   renderShotsList();
+  renderLightsPanel();
   renderAudioPanel();
   renderCaptionsList();
   updateDockBadges();
@@ -951,11 +994,11 @@ function renderProperties() {
   });
   addRow('Orientation', rotWrap);
 
-  // R6 Rig Animation Preset & Face
+  // R6 Rig Animation Preset, Face & Flat Clothing Texture Slots
   if (obj.userData?.isR6Rig) {
     const animSel = document.createElement('select');
     animSel.className = 'prop-select';
-    ['idle', 'walk', 'run', 'jump', 'wave', 'dance', 'ragdoll'].forEach((a) => {
+    ['idle', 'walk', 'run', 'hold', 'jump', 'wave', 'dance', 'ragdoll'].forEach((a) => {
       const opt = document.createElement('option');
       opt.value = a;
       opt.textContent = a.charAt(0).toUpperCase() + a.slice(1);
@@ -983,6 +1026,51 @@ function renderProperties() {
       setRigFace(obj, faceSel.value);
     };
     addRow('Face', faceSel);
+
+    const addClothingSlot = (label, templateFn, filename, applyFn) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'clothing-slot-row';
+      const tplBtn = document.createElement('button');
+      tplBtn.type = 'button';
+      tplBtn.className = 'tl-btn mini';
+      tplBtn.textContent = 'UV Template';
+      tplBtn.onclick = () => triggerDownloadDataUrl(templateFn(), filename);
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'tl-btn mini accent';
+      upBtn.textContent = 'Upload';
+      const fileInp = document.createElement('input');
+      fileInp.type = 'file';
+      fileInp.accept = 'image/*';
+      fileInp.style.display = 'none';
+      fileInp.onchange = () => {
+        const file = fileInp.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            pushUndo();
+            applyFn(obj, reader.result);
+          }
+        };
+        reader.readAsDataURL(file);
+        fileInp.value = '';
+      };
+      upBtn.onclick = () => fileInp.click();
+
+      wrap.append(tplBtn, upBtn, fileInp);
+      addRow(label, wrap);
+    };
+
+    addClothingSlot('Shirt (512)', generateShirtUVTemplateDataUrl, 'r6_shirt_uv_512.png', applyCustomShirtToRig);
+    addClothingSlot('Pants (512)', generatePantsUVTemplateDataUrl, 'r6_pants_uv_512.png', applyCustomPantsToRig);
+    addClothingSlot(
+      'Face (256)',
+      () => generateFaceTemplateDataUrl(obj.userData.limbs?.Head?.userData?.brickColor || '#E6E4DE'),
+      'r6_face_256.png',
+      applyCustomFaceToRig
+    );
   }
 
   // Text Bubble Editor
@@ -1067,6 +1155,10 @@ function addToWorkspace(obj) {
   pushUndo();
   ensurePlaceId(obj);
   workspace.add(obj);
+  lightingCtrl.scanPracticals();
+  lightingCtrl.applyPracticalStates(playTime);
+  renderLightsPanel();
+  updateDockBadges();
   selectObject(obj);
 }
 
@@ -1079,8 +1171,12 @@ function deleteObject(obj) {
   }
   if (obj === selectedObject) selectObject(null);
   obj.parent?.remove(obj);
+  lightingCtrl.scanPracticals();
+  lightingCtrl.applyPracticalStates(playTime);
   renderExplorer();
   renderTimelineBar();
+  renderLightsPanel();
+  updateDockBadges();
 }
 
 function reassignPlaceIdsRecursive(node) {
@@ -1128,6 +1224,10 @@ function duplicateSelected() {
   const clone = deserializeObjectNode(data);
   copyKeyframesRecursive(selectedObject, clone, true);
   workspace.add(clone);
+  lightingCtrl.scanPracticals();
+  lightingCtrl.applyPracticalStates(playTime);
+  renderLightsPanel();
+  updateDockBadges();
   selectObject(clone);
 }
 
@@ -1161,6 +1261,8 @@ document.getElementById('studio-dock').addEventListener('pointerdown', () => {
 
 function updateDockBadges() {
   document.getElementById('badge-shots').textContent = String(shotMgr.getAll().length);
+  const lightsBadge = document.getElementById('badge-lights');
+  if (lightsBadge) lightsBadge.textContent = String(lightingCtrl.practicals.length);
   document.getElementById('badge-audio').textContent = String(audioMgr.clips.length);
   document.getElementById('badge-captions').textContent = String(captionMgr.getAll().length);
 }
@@ -1419,17 +1521,22 @@ function updateCaptionPreview(time) {
   document.getElementById('caption-preview-layer').classList.toggle('shorts-active', shortsMode);
 }
 
-// --- Frame Evaluation (Timeline + Rigs + Shots + Attached Head-Cam + Captions) ---
+// --- Frame Evaluation (Timeline + Rigs + Lights + Shots + Attached Head-Cam + Captions) ---
 function evaluateSceneAt(time) {
+  const evalTime = stepped15Fps ? Math.floor(time * 15) / 15 : time;
+
   // 1. Evaluate all independent object/limb keyframe tracks (preserves multi-object animation!)
-  animator.evaluate(time);
+  animator.evaluate(evalTime);
 
   // 2. Apply R6 preset animations (respecting any limbs that have custom manual keyframes)
   workspace.children.forEach((child) => {
     if (child.userData?.isR6Rig) {
-      applyR6PresetAnimation(child, time, getSkipLimbsForRig(child));
+      applyR6PresetAnimation(child, evalTime, getSkipLimbsForRig(child));
     }
   });
+
+  // 3. Apply single timeline light ON/OFF switch events
+  lightingCtrl.applyPracticalStates(evalTime);
 }
 
 function updatePlaybackFrame({ forceFollowShots = false } = {}) {
@@ -2030,13 +2137,36 @@ document.getElementById('tb-noob').onclick = () => addToWorkspace(createR6Rig('N
 document.getElementById('btn-add-dummy').onclick = () => addToWorkspace(createR6Rig('Dummy', [3, 0, 0]));
 document.getElementById('tb-dummy').onclick = () => addToWorkspace(createR6Rig('Dummy', [3, 0, 0]));
 document.getElementById('tb-bacon').onclick = () => addToWorkspace(createR6Rig('Bacon', [-3, 0, 0]));
+const tbDefaultBtn = document.getElementById('tb-default');
+if (tbDefaultBtn) tbDefaultBtn.onclick = () => addToWorkspace(createR6Rig('Default', [0, 0, 0]));
 document.getElementById('btn-add-bubble').onclick = () => addToWorkspace(createTextBubble('Wait what?!', [0, 6.2, 0]));
 document.getElementById('tb-bubble').onclick = () => addToWorkspace(createTextBubble('Subscribe!', [0, 6.2, 0]));
 
-// Preset Kits & Premade City
+// Preset Kits, Premade City & Story Street (60m Set)
 const loadCityAction = () => addToWorkspace(buildPremadeCity());
 document.getElementById('btn-load-city').onclick = loadCityAction;
 document.getElementById('tb-city').onclick = loadCityAction;
+
+const loadStoryStreetAction = () => {
+  const street = buildStoryStreet();
+  addToWorkspace(street);
+  camera.position.set(14, 7.5, 42);
+  orbit.target.set(0, 3.5, 0);
+  orbit.update();
+};
+const btnLoadStoryStreet = document.getElementById('btn-load-story-street');
+if (btnLoadStoryStreet) btnLoadStoryStreet.onclick = loadStoryStreetAction;
+const tbStoryStreet = document.getElementById('tb-story-street');
+if (tbStoryStreet) tbStoryStreet.onclick = loadStoryStreetAction;
+
+const stepped15Chk = document.getElementById('tl-stepped-15-chk');
+if (stepped15Chk) {
+  stepped15Chk.onchange = () => {
+    pushUndo();
+    stepped15Fps = stepped15Chk.checked;
+    updatePlaybackFrame();
+  };
+}
 
 document.querySelectorAll('[data-preset]').forEach((btn) => {
   btn.onclick = () => addToWorkspace(spawnPresetKit(btn.dataset.preset, [0, 0, -6]));
@@ -2054,23 +2184,285 @@ document.querySelectorAll('[data-rig-anim]').forEach((btn) => {
   };
 });
 
-// Sky & Atmosphere
+// --- Lighting Presets, Auto 0-24h Mode, Practical Groups & Timeline Light Events ---
+function formatHourHHMM(h) {
+  const clamped = ((Number(h) % 24) + 24) % 24;
+  const hh = Math.floor(clamped);
+  const mm = Math.round((clamped - hh) * 60) % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function syncLightingReadout() {
+  const slider = document.getElementById('light-hour-slider');
+  const readout = document.getElementById('light-hour-readout');
+  if (slider) slider.value = String(lightingCtrl.hour);
+  if (readout) {
+    const elev = Math.round(lightingCtrl.sunElevationDeg);
+    const label = lightingCtrl.mode === 'day' ? 'DAY' : lightingCtrl.mode === 'night' ? 'NIGHT' : (elev < 4 ? 'DUSK/NIGHT' : 'AUTO');
+    const prac = elev < 4 || lightingCtrl.mode === 'night' ? 'Lights ON' : 'Lights OFF';
+    readout.textContent = `${formatHourHHMM(lightingCtrl.hour)} · ${label} (${elev}°) · ${prac}`;
+  }
+}
+
+function renderLightsPanel() {
+  const container = document.getElementById('lights-panel-body');
+  if (!container) return;
+  container.innerHTML = '';
+
+  // Single Timeline Light Events strip (NOT animation curves!)
+  const evWrap = document.createElement('div');
+  evWrap.className = 'light-events-strip';
+  const evTitle = document.createElement('span');
+  evTitle.className = 'light-group-title';
+  evTitle.textContent = `Events (${lightingCtrl.events.length})`;
+  evWrap.appendChild(evTitle);
+
+  if (lightingCtrl.events.length === 0) {
+    const hint = document.createElement('span');
+    hint.className = 'tl-time';
+    hint.textContent = 'Click "ON @" or "OFF @" on a group or light to add a single switch event at playhead.';
+    evWrap.appendChild(hint);
+  } else {
+    lightingCtrl.events.forEach((ev) => {
+      const chip = document.createElement('span');
+      chip.className = 'light-event-chip';
+      const targetObj = ev.targetType === 'light'
+        ? lightingCtrl.practicals.find((p) => p.id === ev.targetId)
+        : null;
+      const targetLabel = ev.targetType === 'group' ? ev.targetId : (targetObj?.label || ev.targetId);
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'tl-btn mini';
+      jumpBtn.textContent = `${ev.time.toFixed(2)}s ${targetLabel}: ${ev.state ? 'ON' : 'OFF'}`;
+      jumpBtn.onclick = () => {
+        playTime = Math.min(animator.duration, Math.max(0, ev.time));
+        scrubber.value = String(playTime);
+        updatePlaybackFrame();
+      };
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'tl-btn mini danger';
+      delBtn.textContent = '×';
+      delBtn.title = 'Delete light event';
+      delBtn.onclick = () => {
+        pushUndo();
+        lightingCtrl.deleteEvent(ev.id);
+        lightingCtrl.applyPracticalStates(playTime);
+        renderLightsPanel();
+      };
+      chip.append(jumpBtn, delBtn);
+      evWrap.appendChild(chip);
+    });
+  }
+  container.appendChild(evWrap);
+
+  // Three Practical Groups: STREET / BUILDING / VEHICLE
+  PRACTICAL_GROUPS.forEach((group) => {
+    const items = lightingCtrl.practicals.filter((p) => p.group === group);
+    const card = document.createElement('div');
+    card.className = 'light-group-card';
+
+    const head = document.createElement('div');
+    head.className = 'light-group-head';
+    const title = document.createElement('span');
+    title.className = 'light-group-title';
+    title.textContent = `${group} (${items.length})`;
+    head.appendChild(title);
+
+    const gOverride = lightingCtrl.groupOverrides[group];
+    const mkBtn = (text, active, cls, onclick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `tl-btn mini ${cls || ''} ${active ? 'active' : ''}`.trim();
+      b.textContent = text;
+      b.onclick = onclick;
+      return b;
+    };
+
+    const gControls = document.createElement('div');
+    gControls.style.display = 'flex';
+    gControls.style.gap = '3px';
+    gControls.style.flexWrap = 'wrap';
+    gControls.append(
+      mkBtn('ON', gOverride === true, 'accent', () => {
+        pushUndo();
+        lightingCtrl.setGroupOverride(group, true);
+        lightingCtrl.applyPracticalStates(playTime);
+        renderLightsPanel();
+      }),
+      mkBtn('OFF', gOverride === false, '', () => {
+        pushUndo();
+        lightingCtrl.setGroupOverride(group, false);
+        lightingCtrl.applyPracticalStates(playTime);
+        renderLightsPanel();
+      }),
+      mkBtn('Auto', gOverride === null, '', () => {
+        pushUndo();
+        lightingCtrl.setGroupOverride(group, null);
+        lightingCtrl.applyPracticalStates(playTime);
+        renderLightsPanel();
+      }),
+      mkBtn('ON @', false, '', () => {
+        pushUndo();
+        lightingCtrl.addEvent('group', group, playTime, true);
+        lightingCtrl.applyPracticalStates(playTime);
+        renderLightsPanel();
+      }),
+      mkBtn('OFF @', false, '', () => {
+        pushUndo();
+        lightingCtrl.addEvent('group', group, playTime, false);
+        lightingCtrl.applyPracticalStates(playTime);
+        renderLightsPanel();
+      })
+    );
+    head.appendChild(gControls);
+    card.appendChild(head);
+
+    if (items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'tl-time';
+      empty.textContent = 'No fixtures in workspace.';
+      card.appendChild(empty);
+    } else {
+      items.slice(0, 24).forEach((p) => {
+        const row = document.createElement('div');
+        row.className = 'light-row';
+        const nm = document.createElement('span');
+        nm.className = 'light-row-name';
+        nm.title = p.label;
+        nm.textContent = p.label;
+
+        const ov = lightingCtrl.lightOverrides.get(p.id) || { on: null, intensity: 1.2 };
+        const onBtn = mkBtn(ov.on === true ? 'ON' : ov.on === false ? 'OFF' : 'Auto', ov.on !== null, ov.on === true ? 'accent' : '', () => {
+          pushUndo();
+          const next = ov.on === null ? true : ov.on === true ? false : null;
+          lightingCtrl.setLightOverride(p.id, { on: next });
+          lightingCtrl.applyPracticalStates(playTime);
+          renderLightsPanel();
+        });
+
+        const range = document.createElement('input');
+        range.type = 'range';
+        range.min = '0';
+        range.max = '4';
+        range.step = '0.1';
+        range.value = String(ov.intensity);
+        range.className = 'mini-range';
+        range.style.width = '56px';
+        range.title = `Intensity: ${ov.intensity.toFixed(1)}`;
+        range.oninput = () => {
+          const val = parseFloat(range.value) || 0;
+          lightingCtrl.setLightOverride(p.id, { intensity: val });
+          lightingCtrl.applyPracticalStates(playTime);
+          range.title = `Intensity: ${val.toFixed(1)}`;
+        };
+        range.onchange = () => pushUndo();
+
+        const evOn = mkBtn('ON@', false, '', () => {
+          pushUndo();
+          lightingCtrl.addEvent('light', p.id, playTime, true);
+          lightingCtrl.applyPracticalStates(playTime);
+          renderLightsPanel();
+        });
+        const evOff = mkBtn('OFF@', false, '', () => {
+          pushUndo();
+          lightingCtrl.addEvent('light', p.id, playTime, false);
+          lightingCtrl.applyPracticalStates(playTime);
+          renderLightsPanel();
+        });
+
+        row.append(nm, onBtn, range, evOn, evOff);
+        card.appendChild(row);
+      });
+      if (items.length > 24) {
+        const more = document.createElement('div');
+        more.className = 'tl-time';
+        more.textContent = `+${items.length - 24} more fixtures (controlled via group switch)`;
+        card.appendChild(more);
+      }
+    }
+
+    container.appendChild(card);
+  });
+}
+
+const triggerDayPreset = () => {
+  pushUndo();
+  currentSky = 'day';
+  lightingCtrl.applyDay();
+  lightingCtrl.applyPracticalStates(playTime);
+  syncLightingReadout();
+  renderLightsPanel();
+};
+const triggerNightPreset = () => {
+  pushUndo();
+  currentSky = 'night';
+  lightingCtrl.applyNight();
+  lightingCtrl.applyPracticalStates(playTime);
+  syncLightingReadout();
+  renderLightsPanel();
+};
+
+document.getElementById('btn-preset-day')?.addEventListener('click', triggerDayPreset);
+document.getElementById('dock-btn-day')?.addEventListener('click', triggerDayPreset);
+document.getElementById('btn-preset-night')?.addEventListener('click', triggerNightPreset);
+document.getElementById('dock-btn-night')?.addEventListener('click', triggerNightPreset);
+
+const lightHourSlider = document.getElementById('light-hour-slider');
+if (lightHourSlider) {
+  lightHourSlider.oninput = () => {
+    currentSky = 'auto';
+    lightingCtrl.applyHour(parseFloat(lightHourSlider.value));
+    lightingCtrl.applyPracticalStates(playTime);
+    syncLightingReadout();
+  };
+  lightHourSlider.onchange = () => {
+    pushUndo();
+    renderLightsPanel();
+  };
+}
+
+document.getElementById('btn-rescan-lights')?.addEventListener('click', () => {
+  lightingCtrl.scanPracticals();
+  lightingCtrl.applyPracticalStates(playTime);
+  renderLightsPanel();
+  updateDockBadges();
+});
+
+// Sky & Atmosphere (keep sunset/neon working with skyDome + FogExp2)
 const SKY_PRESETS = {
-  day: { bg: '#7ec0ee', hemi: '#ffffff', sun: '#fff8e7', intensity: 1.6 },
-  sunset: { bg: '#f97316', hemi: '#fed7aa', sun: '#fb923c', intensity: 1.4 },
-  night: { bg: '#0f172a', hemi: '#334155', sun: '#93c5fd', intensity: 0.7 },
-  neon: { bg: '#090014', hemi: '#4c1d95', sun: '#c084fc', intensity: 0.9 }
+  sunset: { hor: '#e08952', top: '#4a5588', hemi: '#fed7aa', sun: '#fb923c', intensity: 1.5, fog: 0.011, exp: 1.05 },
+  neon: { hor: '#16092a', top: '#070210', hemi: '#4c1d95', sun: '#c084fc', intensity: 0.85, fog: 0.014, exp: 1.25 }
 };
 
 function applySkyPreset(skyKey) {
+  if (skyKey === 'day') {
+    currentSky = 'day';
+    lightingCtrl.applyDay();
+    syncLightingReadout();
+    renderLightsPanel();
+    return;
+  }
+  if (skyKey === 'night') {
+    currentSky = 'night';
+    lightingCtrl.applyNight();
+    syncLightingReadout();
+    renderLightsPanel();
+    return;
+  }
   const s = SKY_PRESETS[skyKey];
   if (!s) return;
   currentSky = skyKey;
-  scene.background = new THREE.Color(s.bg);
-  scene.fog = new THREE.Fog(s.bg, 140, 420);
+  if (skyDome?.material?.uniforms) {
+    skyDome.material.uniforms.uHorizon.value.set(s.hor);
+    skyDome.material.uniforms.uTop.value.set(s.top);
+  }
+  scene.background = new THREE.Color(s.hor);
+  scene.fog = new THREE.FogExp2(new THREE.Color(s.hor).getHex(), s.fog);
   hemiLight.color.set(s.hemi);
   sunLight.color.set(s.sun);
   sunLight.intensity = s.intensity;
+  renderer.toneMappingExposure = s.exp;
 }
 
 document.querySelectorAll('[data-sky]').forEach((btn) => {
@@ -2184,12 +2576,17 @@ btnRecord.onclick = async () => {
     recHud.textContent = `● Preparing audio...`;
     specBadge.textContent = `Rendering 0/${totalFrames}f @ 30fps`;
 
-    // Render all 3 audio tracks + voice-triggered music ducking offline at 48kHz stereo
+    // Render all 3 audio tracks + voice-triggered music ducking offline at 48kHz stereo (unless Export Audio is unchecked)
+    const includeAudio = document.getElementById('rec-include-audio-chk')?.checked !== false;
     let offlineAudioBuffer = null;
-    try {
-      offlineAudioBuffer = await audioMgr.renderOffline(duration, 48000);
-    } catch (err) {
-      console.warn('Offline audio render skipped:', err);
+    if (includeAudio) {
+      try {
+        offlineAudioBuffer = await audioMgr.renderOffline(duration, 48000);
+      } catch (err) {
+        console.warn('Offline audio render skipped:', err);
+      }
+    } else {
+      recHud.textContent = `● Preparing silent H.264 MP4...`;
     }
 
     playTime = 0;
@@ -2341,9 +2738,10 @@ window.addEventListener('visibilitychange', () => {
 // --- Keyboard Shortcuts ---
 window.addEventListener('keydown', (e) => {
   const tag = e.target.tagName;
-  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-
   const k = e.key.toLowerCase();
+  const isUndoRedo = (e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y');
+  if ((tag === 'INPUT' && !(isUndoRedo && e.target.type === 'checkbox')) || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
   if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey) {
     e.preventDefault();
     performUndo();
@@ -2390,13 +2788,18 @@ function initStarterScene() {
   orbit.target.set(0, 3, 2);
 
   syncDurationUI();
+  lightingCtrl.scanPracticals();
+  lightingCtrl.applyDay();
+  syncLightingReadout();
   renderExplorer();
   renderShotsList();
+  renderLightsPanel();
   renderAudioPanel();
   renderCaptionsList();
   updateDockBadges();
   selectObject(bacon);
   updateUndoButtons();
+  clearDirty();
 }
 initStarterScene();
 
@@ -2451,8 +2854,8 @@ function animate(now) {
       camera.fov = THREE.MathUtils.lerp(camTransition.startFov, camTransition.endFov, ease);
       camera.updateProjectionMatrix();
       orbit.update();
-      if (camTransition.endRoll !== 0 || camTransition.startRoll !== 0) {
-        camera.rotation.z = THREE.MathUtils.lerp(camTransition.startRoll, camTransition.endRoll, ease);
+      if (camTransition.endRoll !== 0) {
+        camera.rotateZ(camTransition.endRoll * ease);
       }
       if (t >= 1) camTransition = null;
     } else if (!cameraMount) {

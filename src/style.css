@@ -1235,3 +1235,81 @@ html, body, #app {
   transform: scale(1.1);
   border-color: #fff;
 }
+
+/* Lights Panel */
+.lights-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.light-group-card {
+  background: #262626;
+  border: 1px solid #383838;
+  border-radius: 4px;
+  padding: 5px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.light-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.light-group-title {
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  color: #fde68a;
+}
+.light-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 4px;
+  background: #1d1d1d;
+  border-radius: 3px;
+  font-size: 10px;
+}
+.light-row-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #ddd;
+}
+.light-events-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 0;
+}
+.light-event-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 3px;
+  padding: 2px 6px;
+  font-size: 10px;
+  color: #e2e8f0;
+}
+.light-event-chip.on { border-color: #facc15; color: #fef08a; }
+.light-event-chip.off { border-color: #64748b; color: #cbd5e1; }
+
+.clothing-slot-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.clothing-slot-row .tl-btn {
+  flex: 1;
+  text-align: center;
+  padding: 2px 4px;
+  font-size: 10px;
+}
+
