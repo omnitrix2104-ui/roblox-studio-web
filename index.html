@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Roblox Studio Web — World &amp; Shorts Animator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='6' width='20' height='20' rx='4' transform='rotate(12 16 16)' fill='%2300a2ff' stroke='%2366ccff' stroke-width='2'/%3E%3C/svg%3E" />
-  <script type="module" crossorigin src="./assets/index-e4xKG-mf.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-B_3OX5cG.css">
+  <script type="module" crossorigin src="./assets/index-C4fiYleh.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CdPqjM5v.css">
 </head>
 <body>
   <div id="app">
@@ -118,6 +118,7 @@
                 <option value="1" selected>1 Stud</option>
                 <option value="0.5">0.5 Stud</option>
                 <option value="0.2">0.2 Stud</option>
+                <option value="0.05">0.05 Stud</option>
                 <option value="0">Off</option>
               </select>
             </label>
@@ -148,6 +149,7 @@
         <div class="ribbon-group">
           <div class="ribbon-buttons">
             <button class="action-btn accent" id="btn-load-city"><span>🏙️ Premade City</span></button>
+            <button class="action-btn accent" id="btn-load-story-street"><span>🏘 Story Street</span></button>
             <button class="action-btn" data-preset="obby-stage"><span>🏁 Obby Stage</span></button>
             <button class="action-btn" data-preset="kill-brick"><span>🟥 Kill Brick</span></button>
             <button class="action-btn" data-preset="spawn-pad"><span>🌀 SpawnLocation</span></button>
@@ -156,7 +158,7 @@
             <button class="action-btn" data-preset="tree-prop"><span>🌳 Classic Tree</span></button>
             <button class="action-btn" data-preset="car-prop"><span>🚗 Blocky Car</span></button>
           </div>
-          <div class="group-label">Trending Shorts Kits</div>
+          <div class="group-label">Trending Shorts Kits &amp; Sets</div>
         </div>
       </div>
 
@@ -167,6 +169,7 @@
             <button class="action-btn" data-rig-anim="idle"><span>🧍 Idle</span></button>
             <button class="action-btn" data-rig-anim="walk"><span>🚶 Walk</span></button>
             <button class="action-btn" data-rig-anim="run"><span>🏃 Run</span></button>
+            <button class="action-btn" data-rig-anim="hold"><span>✋ Hold</span></button>
             <button class="action-btn" data-rig-anim="jump"><span>🦘 Jump</span></button>
             <button class="action-btn" data-rig-anim="wave"><span>👋 Wave</span></button>
             <button class="action-btn" data-rig-anim="dance"><span>🕺 Dance</span></button>
@@ -198,12 +201,12 @@
       <div class="ribbon-bar hidden" id="ribbon-lighting">
         <div class="ribbon-group">
           <div class="ribbon-buttons">
-            <button class="action-btn" data-sky="day"><span>☀️ Classic Day</span></button>
+            <button class="action-btn accent" id="btn-preset-day" title="Instant DAY preset (sun 2.2, 55°, practicals off)"><span>☀ DAY</span></button>
+            <button class="action-btn accent" id="btn-preset-night" title="Instant NIGHT preset (moon 0.5, 35°, practicals on)"><span>🌙 NIGHT</span></button>
             <button class="action-btn" data-sky="sunset"><span>🌅 Sunset</span></button>
-            <button class="action-btn" data-sky="night"><span>🌙 Night</span></button>
             <button class="action-btn" data-sky="neon"><span>🌌 Neon Void</span></button>
           </div>
-          <div class="group-label">Sky &amp; Atmosphere</div>
+          <div class="group-label">One-Click Presets</div>
         </div>
         <div class="ribbon-divider"></div>
         <div class="ribbon-group">
@@ -255,6 +258,7 @@
           <div class="toolbox-section">
             <div class="section-title">R6 Characters (5 Studs)</div>
             <div class="toolbox-grid">
+              <button class="tb-card" id="tb-default"><span>🟧</span>Orange Tee<small>Default R6</small></button>
               <button class="tb-card" id="tb-noob"><span>🧑</span>Classic Noob<small>R6 Rig</small></button>
               <button class="tb-card" id="tb-dummy"><span>🤖</span>Grey Dummy<small>R6 Rig</small></button>
               <button class="tb-card" id="tb-bacon"><span>🥓</span>Bacon Hair<small>R6 Rig</small></button>
@@ -263,8 +267,9 @@
           </div>
 
           <div class="toolbox-section">
-            <div class="section-title">YouTube Shorts Kits</div>
+            <div class="section-title">Sets &amp; Shorts Kits</div>
             <div class="toolbox-grid">
+              <button class="tb-card" id="tb-story-street"><span>🏘</span>Story Street<small>60m Set</small></button>
               <button class="tb-card" id="tb-city"><span>🏙️</span>Premade City<small>Full Map</small></button>
               <button class="tb-card" data-preset="obby-stage"><span>🏁</span>Obby Stage<small>12×1×12</small></button>
               <button class="tb-card" data-preset="kill-brick"><span>🟥</span>Kill Brick<small>Neon</small></button>
@@ -273,6 +278,30 @@
               <button class="tb-card" data-preset="house-prop"><span>🏠</span>Mini House<small>Storytime</small></button>
               <button class="tb-card" data-preset="tree-prop"><span>🌳</span>Roblox Tree<small>Props</small></button>
               <button class="tb-card" data-preset="car-prop"><span>🚗</span>Blocky Car<small>Vehicle</small></button>
+            </div>
+          </div>
+
+          <div class="toolbox-section">
+            <div class="section-title">Props (Boxes / Cyl / Wedge)</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" data-preset="prop-door"><span>🚪</span>Door<small>5.5 tall</small></button>
+              <button class="tb-card" data-preset="prop-window"><span>🪟</span>Window<small>3×3</small></button>
+              <button class="tb-card" data-preset="prop-lamp"><span>💡</span>Lamp Post<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-bin"><span>🗑</span>Bin<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-bench"><span>🪑</span>Bench<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-hydrant"><span>🚒</span>Hydrant<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-parking-sign"><span>🅿</span>Park Sign<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-bus-stop"><span>🚌</span>Bus Stop<small>Shelter</small></button>
+              <button class="tb-card" data-preset="prop-brick-wall"><span>🧱</span>Brick Wall<small>Flat</small></button>
+              <button class="tb-card" data-preset="prop-fence"><span>🪜</span>Fence<small>Wood</small></button>
+              <button class="tb-card" data-preset="prop-ladder"><span>🪜</span>Ladder<small>8 tall</small></button>
+              <button class="tb-card" data-preset="prop-table"><span>🍽</span>Table<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-chair"><span>💺</span>Chair<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-bed"><span>🛏</span>Bed<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-cabinet"><span>🗄</span>Cabinet<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-tv"><span>📺</span>TV<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-box"><span>📦</span>Crate<small>Box</small></button>
+              <button class="tb-card" data-preset="prop-barrel"><span>🛢</span>Barrel<small>Metal</small></button>
             </div>
           </div>
         </div>
@@ -355,6 +384,7 @@
             <div class="dock-tabs">
               <button class="dock-tab active" data-dock="timeline">Timeline</button>
               <button class="dock-tab" data-dock="shots">Shots <span id="badge-shots" class="tab-count">0</span></button>
+              <button class="dock-tab" data-dock="lights">Lights <span id="badge-lights" class="tab-count">0</span></button>
               <button class="dock-tab" data-dock="audio">Audio <span id="badge-audio" class="tab-count">0</span></button>
               <button class="dock-tab" data-dock="captions">Captions <span id="badge-captions" class="tab-count">0</span></button>
             </div>
@@ -377,6 +407,12 @@
                 <button id="tl-del-key" class="tl-btn danger" disabled title="Delete selected keyframe">🗑 Delete Key</button>
                 <label class="tl-loop" title="Cut between saved camera shots during playback">
                   <input type="checkbox" id="tl-follow-shots-chk" checked /> Follow Shots
+                </label>
+                <label class="tl-loop" title="Chunkier 15 fps stepped playback &amp; export">
+                  <input type="checkbox" id="tl-stepped-15-chk" /> 15fps Step
+                </label>
+                <label class="tl-loop" title="Uncheck to export silent video-only MP4 (for adding narration later)">
+                  <input type="checkbox" id="rec-include-audio-chk" checked /> Export Audio
                 </label>
               </div>
               <div class="timeline-info" id="tl-selected-info">
@@ -415,6 +451,7 @@
                   <option value="idle">Idle</option>
                   <option value="walk">Walk</option>
                   <option value="run">Run</option>
+                  <option value="hold">Hold</option>
                   <option value="jump">Jump</option>
                   <option value="wave">Wave</option>
                   <option value="dance">Dance</option>
@@ -436,10 +473,29 @@
                 </label>
               </div>
               <div class="timeline-info">
-                Recording always plays saved shots in order (hard cuts).
+                Recording plays saved shots in order (hard cuts or eased moves).
               </div>
             </div>
             <div id="shots-list" class="dock-list"></div>
+          </div>
+
+          <!-- DOCK TAB: LIGHTS (DAY/NIGHT Presets, Auto 0-24h, Per-Group/Per-Light, Single Events) -->
+          <div class="dock-pane" id="dock-lights">
+            <div class="tl-subbar">
+              <div class="tl-subbar-left">
+                <button id="dock-btn-day" class="tl-btn accent">☀ DAY</button>
+                <button id="dock-btn-night" class="tl-btn accent">🌙 NIGHT</button>
+                <label class="tl-inline-label" title="0-24h Auto Mode: practicals trigger ON when sun drops below 4°">
+                  Auto
+                  <input type="range" id="light-hour-slider" min="0" max="24" step="0.25" value="13" class="mini-range" style="width:95px" />
+                  <span id="light-hour-readout" class="tl-time" style="min-width:130px">13:00 · DAY (55°)</span>
+                </label>
+              </div>
+              <div class="tl-subbar-left">
+                <button id="btn-rescan-lights" class="tl-btn mini">↻ Scan Fixtures</button>
+              </div>
+            </div>
+            <div id="lights-panel-body" class="dock-list lights-grid"></div>
           </div>
 
           <!-- DOCK TAB: AUDIO -->
