@@ -52,14 +52,29 @@ export class KeyframeAnimator {
       : (options.animState ?? null);
     const visible = options.visible !== undefined ? Boolean(options.visible) : Boolean(obj.visible);
 
+    let jointRotations = null;
+    let torsoY = null;
+    let headY = null;
+    if (obj.userData?.isR6Rig && obj.userData.limbs && (options.includeJoints || animState === 'custom')) {
+      jointRotations = {};
+      Object.entries(obj.userData.limbs).forEach(([name, limb]) => {
+        jointRotations[name] = limb.quaternion.toArray();
+      });
+      torsoY = obj.userData.limbs.Torso?.position.y ?? 3;
+      headY = obj.userData.limbs.Head?.position.y ?? 4.6;
+    }
+
     const key = {
       time: t,
       pos: obj.position.clone(),
       quat: obj.quaternion.clone(),
       scale: obj.scale.clone(),
       easing,
-      animState,
-      visible
+      animState: jointRotations ? 'custom' : animState,
+      visible,
+      jointRotations,
+      torsoY,
+      headY
     };
 
     let resultIndex;
@@ -154,11 +169,48 @@ export class KeyframeAnimator {
         scale: k.scale.clone(),
         easing: k.easing || 'linear',
         animState: k.animState ?? null,
-        visible: k.visible !== undefined ? k.visible : true
+        visible: k.visible !== undefined ? k.visible : true,
+        jointRotations: k.jointRotations ? Object.fromEntries(Object.entries(k.jointRotations).map(([jn, q]) => [jn, [...q]])) : null,
+        torsoY: k.torsoY ?? null,
+        headY: k.headY ?? null
       };
     });
     this.tracks.set(dstObj.uuid, cloned);
     return cloned.length;
+  }
+
+  _applyJointPose(obj, k0, k1 = null, easedAlpha = 0) {
+    if (!obj?.userData?.isR6Rig || !obj.userData.limbs) return;
+    const limbs = obj.userData.limbs;
+    if (k0?.jointRotations && (!k1 || !k1.jointRotations)) {
+      Object.entries(k0.jointRotations).forEach(([name, arr]) => {
+        if (limbs[name] && Array.isArray(arr)) limbs[name].quaternion.fromArray(arr);
+      });
+      if (k0.torsoY !== null && k0.torsoY !== undefined && limbs.Torso) limbs.Torso.position.y = k0.torsoY;
+      if (k0.headY !== null && k0.headY !== undefined && limbs.Head) limbs.Head.position.y = k0.headY;
+      return;
+    }
+    if (k0?.jointRotations && k1?.jointRotations) {
+      const q0 = new THREE.Quaternion();
+      const q1 = new THREE.Quaternion();
+      Object.keys(limbs).forEach((name) => {
+        const a0 = k0.jointRotations[name];
+        const a1 = k1.jointRotations[name];
+        if (a0 && a1) {
+          q0.fromArray(a0);
+          q1.fromArray(a1);
+          limbs[name].quaternion.slerpQuaternions(q0, q1, easedAlpha);
+        } else if (a0) {
+          limbs[name].quaternion.fromArray(a0);
+        }
+      });
+      if (limbs.Torso && k0.torsoY !== null && k1.torsoY !== null) {
+        limbs.Torso.position.y = THREE.MathUtils.lerp(k0.torsoY, k1.torsoY, easedAlpha);
+      }
+      if (limbs.Head && k0.headY !== null && k1.headY !== null) {
+        limbs.Head.position.y = THREE.MathUtils.lerp(k0.headY, k1.headY, easedAlpha);
+      }
+    }
   }
 
   evaluate(time) {
@@ -175,6 +227,7 @@ export class KeyframeAnimator {
         if (obj.userData?.isR6Rig && k.animState) {
           obj.userData.activeAnim = k.animState;
         }
+        if (k.jointRotations) this._applyJointPose(obj, k);
         continue;
       }
 
@@ -187,6 +240,7 @@ export class KeyframeAnimator {
         if (obj.userData?.isR6Rig && last.animState) {
           obj.userData.activeAnim = last.animState;
         }
+        if (last.jointRotations) this._applyJointPose(obj, last);
         continue;
       }
 
@@ -200,27 +254,32 @@ export class KeyframeAnimator {
           const easing = k0.easing || 'linear';
 
           if (easing === 'hold') {
-            // Strictly hold k0 until reaching k1
             if (time >= k1.time - 0.0001) {
               obj.position.copy(k1.pos);
               obj.quaternion.copy(k1.quat);
               obj.scale.copy(k1.scale);
+              if (k1.jointRotations) this._applyJointPose(obj, k1);
             } else {
               obj.position.copy(k0.pos);
               obj.quaternion.copy(k0.quat);
               obj.scale.copy(k0.scale);
+              if (k0.jointRotations) this._applyJointPose(obj, k0);
             }
           } else {
             const eased = applyEasing(alpha, easing);
             obj.position.lerpVectors(k0.pos, k1.pos, eased);
             obj.quaternion.slerpQuaternions(k0.quat, k1.quat, eased);
             obj.scale.lerpVectors(k0.scale, k1.scale, eased);
+            if (k0.jointRotations || k1.jointRotations) {
+              this._applyJointPose(obj, k0, k1, eased);
+            }
           }
 
-          // Stepped discrete states: visibility & R6 animation state
           const activeKey = time >= k1.time - 0.0001 ? k1 : k0;
           obj.visible = activeKey.visible !== undefined ? activeKey.visible : true;
-          if (obj.userData?.isR6Rig && activeKey.animState) {
+          if (obj.userData?.isR6Rig && (k0.jointRotations && k1.jointRotations)) {
+            obj.userData.activeAnim = 'custom';
+          } else if (obj.userData?.isR6Rig && activeKey.animState) {
             obj.userData.activeAnim = activeKey.animState;
           }
           break;
@@ -238,15 +297,23 @@ export class KeyframeAnimator {
       if (!targetRef) continue;
       serializedTracks.push({
         target: targetRef,
-        keys: keys.map((k) => ({
-          time: k.time,
-          pos: k.pos.toArray(),
-          quat: k.quat.toArray(),
-          scale: k.scale.toArray(),
-          easing: k.easing || 'linear',
-          animState: k.animState ?? null,
-          visible: k.visible !== undefined ? k.visible : true
-        }))
+        keys: keys.map((k) => {
+          const entry = {
+            time: k.time,
+            pos: k.pos.toArray(),
+            quat: k.quat.toArray(),
+            scale: k.scale.toArray(),
+            easing: k.easing || 'linear',
+            animState: k.animState ?? null,
+            visible: k.visible !== undefined ? k.visible : true
+          };
+          if (k.jointRotations) {
+            entry.jointRotations = k.jointRotations;
+            entry.torsoY = k.torsoY;
+            entry.headY = k.headY;
+          }
+          return entry;
+        })
       });
     }
     return {
@@ -273,7 +340,10 @@ export class KeyframeAnimator {
         scale: new THREE.Vector3().fromArray(k.scale || [1, 1, 1]),
         easing: EASING_MODES.includes(k.easing) ? k.easing : 'linear',
         animState: k.animState ?? null,
-        visible: k.visible !== undefined ? Boolean(k.visible) : true
+        visible: k.visible !== undefined ? Boolean(k.visible) : true,
+        jointRotations: k.jointRotations ? Object.fromEntries(Object.entries(k.jointRotations).map(([jn, q]) => [jn, [...q]])) : null,
+        torsoY: k.torsoY ?? null,
+        headY: k.headY ?? null
       }));
       list.sort((a, b) => a.time - b.time);
       this.tracks.set(obj.uuid, list);

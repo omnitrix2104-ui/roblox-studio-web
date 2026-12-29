@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { BRICK_COLORS, createStudTexture, createTextBubbleTexture, createSpawnDecalTexture, createSignTexture } from './textures.js';
 import { createRobloxPart, createRobloxMaterial, createTextBubble } from './parts.js';
-import { createR6Rig, applyR6PresetAnimation, setRigFace } from './rigs.js';
+import { createR6Rig, applyR6PresetAnimation, setRigFace, setRigHair, setRigLimbColor, HAIR_STYLES } from './rigs.js';
 import { spawnPresetKit } from './presets.js';
 import { buildPremadeCity } from './city.js';
 import { KeyframeAnimator } from './animator.js';
@@ -356,7 +356,11 @@ function serializeObjectNode(obj) {
     shape: obj.userData?.shape || null,
     isR6Rig: !!obj.userData?.isR6Rig,
     rigPreset: obj.userData?.rigPreset || null,
+    isSceneKit: !!obj.userData?.isSceneKit,
     faceType: obj.userData?.faceType || 'smile',
+    hairStyle: obj.userData?.hairStyle || 'none',
+    hairColor: obj.userData?.hairColor || '#4A3321',
+    limbColors: obj.userData?.limbColors ? { ...obj.userData.limbColors } : null,
     activeAnim: obj.userData?.activeAnim || 'idle',
     customShirtDataUrl: obj.userData?.customShirtDataUrl || null,
     customPantsDataUrl: obj.userData?.customPantsDataUrl || null,
@@ -426,6 +430,19 @@ function deserializeObjectNode(it) {
     obj = createR6Rig(it.rigPreset || 'Noob', it.position || [0, 0, 0]);
     obj.userData.activeAnim = it.activeAnim || 'idle';
     if (it.faceType) setRigFace(obj, it.faceType);
+    if (it.limbColors && typeof it.limbColors === 'object') {
+      Object.entries(it.limbColors).forEach(([limbName, hex]) => {
+        if (hex) setRigLimbColor(obj, limbName, hex);
+      });
+    }
+    if (it.hairStyle !== undefined) {
+      setRigHair(obj, it.hairStyle || 'none', it.hairColor || obj.userData.hairColor);
+    }
+    // Restore custom flat clothing images & face decal synchronously in userData + async texture load!
+    if (it.customShirtDataUrl) applyCustomShirtToRig(obj, it.customShirtDataUrl);
+    if (it.customPantsDataUrl) applyCustomPantsToRig(obj, it.customPantsDataUrl);
+    if (it.customFaceDataUrl) applyCustomFaceToRig(obj, it.customFaceDataUrl);
+
     if (Array.isArray(it.attachedProps)) {
       it.attachedProps.forEach((entry) => {
         const propObj = deserializeObjectNode(entry.node);
@@ -444,7 +461,7 @@ function deserializeObjectNode(it) {
     obj = new THREE.Group();
     obj.name = it.name || 'Model';
     obj.position.set(...(it.position || [0, 0, 0]));
-    obj.userData = { isRobloxObject: true, className: 'Model' };
+    obj.userData = { isRobloxObject: true, className: 'Model', isSceneKit: !!it.isSceneKit };
     it.children.forEach((childData) => {
       const childObj = deserializeObjectNode(childData);
       if (childObj) obj.add(childObj);
@@ -508,9 +525,10 @@ function deserializeObjectNode(it) {
   return obj;
 }
 
-function captureSnapshot(includeAudioData = false) {
+function captureSnapshot() {
   return {
-    version: 2,
+    version: 3,
+    units: 'studs',
     sky: currentSky,
     gridVisible: gridHelper.visible,
     loop: document.getElementById('tl-loop-chk').checked,
@@ -519,7 +537,7 @@ function captureSnapshot(includeAudioData = false) {
     items: workspace.children.map((obj) => serializeObjectNode(obj)),
     timeline: animator.serialize(getRefForObject),
     shots: shotMgr.serialize(),
-    audio: audioMgr.serialize({ includeData: includeAudioData }),
+    audio: audioMgr.serialize(),
     captions: captionMgr.serialize(),
     camera: {
       position: camera.position.toArray(),
@@ -994,14 +1012,14 @@ function renderProperties() {
   });
   addRow('Orientation', rotWrap);
 
-  // R6 Rig Animation Preset, Face & Flat Clothing Texture Slots
+  // R6 Rig Animation Preset, Face, Hair, Per-Limb Colors & Flat Clothing Texture Slots
   if (obj.userData?.isR6Rig) {
     const animSel = document.createElement('select');
     animSel.className = 'prop-select';
-    ['idle', 'walk', 'run', 'hold', 'jump', 'wave', 'dance', 'ragdoll'].forEach((a) => {
+    ['idle', 'walk', 'run', 'hold', 'jump', 'wave', 'dance', 'ragdoll', 'custom'].forEach((a) => {
       const opt = document.createElement('option');
       opt.value = a;
-      opt.textContent = a.charAt(0).toUpperCase() + a.slice(1);
+      opt.textContent = a === 'custom' ? 'Custom Pose (Joints)' : a.charAt(0).toUpperCase() + a.slice(1);
       if (obj.userData.activeAnim === a) opt.selected = true;
       animSel.appendChild(opt);
     });
@@ -1026,6 +1044,78 @@ function renderProperties() {
       setRigFace(obj, faceSel.value);
     };
     addRow('Face', faceSel);
+
+    // Attachable Hair Style + Colour + Remove
+    const hairWrap = document.createElement('div');
+    hairWrap.className = 'clothing-slot-row';
+    const hairSel = document.createElement('select');
+    hairSel.className = 'prop-select';
+    hairSel.style.flex = '1';
+    HAIR_STYLES.forEach((hs) => {
+      const opt = document.createElement('option');
+      opt.value = hs.id;
+      opt.textContent = hs.label;
+      if ((obj.userData.hairStyle || 'none') === hs.id) opt.selected = true;
+      hairSel.appendChild(opt);
+    });
+    hairSel.onchange = () => {
+      pushUndo();
+      setRigHair(obj, hairSel.value, obj.userData.hairColor || '#4A3321');
+    };
+    const hairCol = document.createElement('input');
+    hairCol.type = 'color';
+    hairCol.className = 'prop-color';
+    hairCol.style.width = '28px';
+    hairCol.value = obj.userData.hairColor || '#4A3321';
+    hairCol.oninput = () => setRigHair(obj, obj.userData.hairStyle || 'none', hairCol.value);
+    hairCol.onchange = () => pushUndo();
+    const hairRm = document.createElement('button');
+    hairRm.type = 'button';
+    hairRm.className = 'tl-btn mini';
+    hairRm.textContent = '×';
+    hairRm.title = 'Remove Hair';
+    hairRm.onclick = () => {
+      pushUndo();
+      setRigHair(obj, 'none');
+      hairSel.value = 'none';
+    };
+    hairWrap.append(hairSel, hairCol, hairRm);
+    addRow('Hair', hairWrap);
+
+    // Per-Limb Body Colors
+    const limbColorsWrap = document.createElement('div');
+    limbColorsWrap.style.display = 'grid';
+    limbColorsWrap.style.gridTemplateColumns = 'repeat(3, 1fr)';
+    limbColorsWrap.style.gap = '4px';
+    [
+      ['Head', 'Head'],
+      ['Torso', 'Torso'],
+      ['LeftArm', 'L Arm'],
+      ['RightArm', 'R Arm'],
+      ['LeftLeg', 'L Leg'],
+      ['RightLeg', 'R Leg']
+    ].forEach(([limbKey, label]) => {
+      const cell = document.createElement('label');
+      cell.style.display = 'flex';
+      cell.style.alignItems = 'center';
+      cell.style.gap = '3px';
+      cell.style.fontSize = '10px';
+      cell.style.color = '#c5cbd6';
+      const inp = document.createElement('input');
+      inp.type = 'color';
+      inp.className = 'prop-color';
+      inp.style.width = '22px';
+      inp.style.height = '18px';
+      inp.dataset.limbColor = limbKey;
+      inp.value = obj.userData.limbColors?.[limbKey] || obj.userData.limbs?.[limbKey]?.userData?.brickColor || '#A3A2A5';
+      inp.oninput = () => setRigLimbColor(obj, limbKey, inp.value);
+      inp.onchange = () => pushUndo();
+      const span = document.createElement('span');
+      span.textContent = label;
+      cell.append(inp, span);
+      limbColorsWrap.appendChild(cell);
+    });
+    addRow('Limb Colours', limbColorsWrap);
 
     const addClothingSlot = (label, templateFn, filename, applyFn) => {
       const wrap = document.createElement('div');
@@ -1487,20 +1577,34 @@ tlDelKeyBtn.onclick = deleteSelectedKeyAction;
 document.getElementById('kf-insp-delete').onclick = deleteSelectedKeyAction;
 document.getElementById('btn-delete-keyframe').onclick = deleteSelectedKeyAction;
 
-const addKeyAction = () => {
+const addKeyAction = (opts = {}) => {
   if (!selectedObject) return;
+  // If user hits Key Pose while a limb is selected, key its parent R6 rig's full joint pose!
+  const target = (opts.includeJoints && selectedObject.userData?.isRobloxLimb && selectedObject.userData.parentRig)
+    ? selectedObject.userData.parentRig
+    : selectedObject;
+  const wantJoints = !!(opts.includeJoints || (target.userData?.isR6Rig && target.userData.activeAnim === 'custom'));
   pushUndo();
-  const res = animator.addKeyframe(selectedObject, playTime, {
+  if (wantJoints && target.userData?.isR6Rig) {
+    target.userData.activeAnim = 'custom';
+  }
+  const res = animator.addKeyframe(target, playTime, {
     easing: tlEasingSelect.value,
-    visible: selectedObject.visible,
-    animState: selectedObject.userData?.isR6Rig ? (selectedObject.userData.activeAnim || 'idle') : null
+    visible: target.visible,
+    animState: target.userData?.isR6Rig ? (target.userData.activeAnim || 'idle') : null,
+    includeJoints: wantJoints
   });
   if (res) selectedKeyIndex = res.index;
   renderTimelineBar();
   renderExplorer();
+  renderProperties();
 };
-document.getElementById('tl-add-key').onclick = addKeyAction;
-document.getElementById('btn-add-keyframe').onclick = addKeyAction;
+document.getElementById('tl-add-key').onclick = () => addKeyAction({ includeJoints: false });
+document.getElementById('btn-add-keyframe').onclick = () => addKeyAction({ includeJoints: false });
+const tlKeyPoseBtn = document.getElementById('tl-key-pose-btn');
+if (tlKeyPoseBtn) {
+  tlKeyPoseBtn.onclick = () => addKeyAction({ includeJoints: true });
+}
 document.getElementById('btn-clear-keyframes').onclick = () => {
   if (!selectedObject) return;
   pushUndo();
@@ -2132,28 +2236,128 @@ document.getElementById('btn-add-cornerwedge').onclick = () => addToWorkspace(cr
 document.getElementById('tb-cornerwedge').onclick = () => addToWorkspace(createRobloxPart('CornerWedge'));
 
 // R6 Characters & Bubble
-document.getElementById('btn-add-noob').onclick = () => addToWorkspace(createR6Rig('Noob', [0, 0, 0]));
-document.getElementById('tb-noob').onclick = () => addToWorkspace(createR6Rig('Noob', [0, 0, 0]));
-document.getElementById('btn-add-dummy').onclick = () => addToWorkspace(createR6Rig('Dummy', [3, 0, 0]));
-document.getElementById('tb-dummy').onclick = () => addToWorkspace(createR6Rig('Dummy', [3, 0, 0]));
-document.getElementById('tb-bacon').onclick = () => addToWorkspace(createR6Rig('Bacon', [-3, 0, 0]));
-const tbDefaultBtn = document.getElementById('tb-default');
-if (tbDefaultBtn) tbDefaultBtn.onclick = () => addToWorkspace(createR6Rig('Default', [0, 0, 0]));
+let propSpawnIndex = 0;
+function nextPropSpawnPosition() {
+  const cols = 4;
+  const spacing = 7;
+  const col = propSpawnIndex % cols;
+  const row = Math.floor(propSpawnIndex / cols);
+  propSpawnIndex++;
+
+  const forward = new THREE.Vector3();
+  camera.getWorldDirection(forward);
+  forward.y = 0;
+  if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
+  forward.normalize();
+  const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+
+  const origin = orbit.target.clone();
+  origin.y = 0;
+  const lateral = (col - (cols - 1) / 2) * spacing;
+  const depth = (row - 0.5) * spacing;
+  const pos = origin.addScaledVector(right, lateral).addScaledVector(forward, -depth);
+  return [Number(pos.x.toFixed(2)), 0, Number(pos.z.toFixed(2))];
+}
+
+function getRigSpawnPos() {
+  const p = nextPropSpawnPosition();
+  return [p[0], 0.25, p[2]];
+}
+
+document.getElementById('btn-add-noob').onclick = () => addToWorkspace(createR6Rig('Noob', getRigSpawnPos()));
+document.getElementById('tb-noob').onclick = () => addToWorkspace(createR6Rig('Noob', getRigSpawnPos()));
+document.getElementById('btn-add-dummy').onclick = () => addToWorkspace(createR6Rig('Dummy', getRigSpawnPos()));
+document.getElementById('tb-dummy').onclick = () => addToWorkspace(createR6Rig('Dummy', getRigSpawnPos()));
+document.getElementById('tb-bacon').onclick = () => addToWorkspace(createR6Rig('Bacon', getRigSpawnPos()));
+document.getElementById('tb-default')?.addEventListener('click', () => addToWorkspace(createR6Rig('Default', getRigSpawnPos())));
+document.getElementById('tb-alex')?.addEventListener('click', () => addToWorkspace(createR6Rig('Alex', getRigSpawnPos())));
+document.getElementById('tb-maya')?.addEventListener('click', () => addToWorkspace(createR6Rig('Maya', getRigSpawnPos())));
+document.getElementById('tb-coach')?.addEventListener('click', () => addToWorkspace(createR6Rig('Coach', getRigSpawnPos())));
+document.getElementById('tb-luna')?.addEventListener('click', () => addToWorkspace(createR6Rig('Luna', getRigSpawnPos())));
 document.getElementById('btn-add-bubble').onclick = () => addToWorkspace(createTextBubble('Wait what?!', [0, 6.2, 0]));
 document.getElementById('tb-bubble').onclick = () => addToWorkspace(createTextBubble('Subscribe!', [0, 6.2, 0]));
 
-// Preset Kits, Premade City & Story Street (60m Set)
-const loadCityAction = () => addToWorkspace(buildPremadeCity());
+// Hair Accessories in Toolbox: attach/swap/remove straight onto selected R6 rig
+document.querySelectorAll('[data-hair]').forEach((btn) => {
+  btn.onclick = () => {
+    const targetRig = selectedObject?.userData?.isR6Rig
+      ? selectedObject
+      : (selectedObject?.userData?.isRobloxLimb ? selectedObject.userData.parentRig : null);
+    if (!targetRig) {
+      alert('Select an R6 character first to attach or remove hair.');
+      return;
+    }
+    pushUndo();
+    setRigHair(targetRig, btn.dataset.hair, targetRig.userData.hairColor || '#4A3321');
+    renderProperties();
+  };
+});
+
+// Replace vs Add Scene Kit Dialog (#6: never accidentally pile Story Street on top of Premade City!)
+function openSceneKitDialog(kitName, buildFn, afterLoad = null) {
+  const existingKits = workspace.children.filter(
+    (c) => c.userData?.isSceneKit || c.name === 'RobloxCity' || c.name === 'StoryStreet'
+  );
+  const doLoad = (replaceExisting) => {
+    pushUndo();
+    if (replaceExisting) {
+      existingKits.forEach((old) => {
+        animator.removeObject(old);
+        if (selectedObject === old) selectObject(null);
+        workspace.remove(old);
+      });
+    }
+    const obj = buildFn();
+    ensurePlaceId(obj);
+    workspace.add(obj);
+    lightingCtrl.scanPracticals();
+    lightingCtrl.applyPracticalStates(playTime);
+    renderExplorer();
+    renderLightsPanel();
+    updateDockBadges();
+    selectObject(obj);
+    if (afterLoad) afterLoad(obj);
+  };
+
+  if (existingKits.length === 0) {
+    doLoad(false);
+    return;
+  }
+
+  const modal = document.getElementById('scene-replace-modal');
+  const titleEl = document.getElementById('scene-modal-title');
+  const descEl = document.getElementById('scene-modal-desc');
+  const btnReplace = document.getElementById('btn-scene-replace');
+  const btnAdd = document.getElementById('btn-scene-add');
+  const btnCancel = document.getElementById('btn-scene-cancel');
+  if (!modal || !btnReplace || !btnAdd || !btnCancel) {
+    doLoad(true);
+    return;
+  }
+
+  titleEl.textContent = `Load ${kitName}`;
+  descEl.textContent = `Replace existing set (${existingKits.map((k) => k.name).join(', ')}) or add ${kitName} alongside it?`;
+  modal.classList.remove('hidden');
+
+  const close = () => modal.classList.add('hidden');
+  btnReplace.onclick = () => { close(); doLoad(true); };
+  btnAdd.onclick = () => { close(); doLoad(false); };
+  btnCancel.onclick = close;
+}
+
+const loadCityAction = () => openSceneKitDialog('Premade City', () => buildPremadeCity(), () => {
+  camera.position.set(16, 13, 28);
+  orbit.target.set(0, 3, 2);
+  orbit.update();
+});
 document.getElementById('btn-load-city').onclick = loadCityAction;
 document.getElementById('tb-city').onclick = loadCityAction;
 
-const loadStoryStreetAction = () => {
-  const street = buildStoryStreet();
-  addToWorkspace(street);
+const loadStoryStreetAction = () => openSceneKitDialog('Story Street', () => buildStoryStreet(), () => {
   camera.position.set(14, 7.5, 42);
   orbit.target.set(0, 3.5, 0);
   orbit.update();
-};
+});
 const btnLoadStoryStreet = document.getElementById('btn-load-story-street');
 if (btnLoadStoryStreet) btnLoadStoryStreet.onclick = loadStoryStreetAction;
 const tbStoryStreet = document.getElementById('tb-story-street');
@@ -2169,7 +2373,7 @@ if (stepped15Chk) {
 }
 
 document.querySelectorAll('[data-preset]').forEach((btn) => {
-  btn.onclick = () => addToWorkspace(spawnPresetKit(btn.dataset.preset, [0, 0, -6]));
+  btn.onclick = () => addToWorkspace(spawnPresetKit(btn.dataset.preset, nextPropSpawnPosition()));
 });
 
 // Rig Animation Quick Buttons
@@ -2472,36 +2676,57 @@ document.querySelectorAll('[data-sky]').forEach((btn) => {
   };
 });
 
-// --- Cinematic Shorts Camera Angles & FOV ---
-function getFocusCenter() {
-  if (selectedObject) {
-    const box = new THREE.Box3().setFromObject(selectedObject);
-    const center = new THREE.Vector3();
-    box.getCenter(center);
-    return center;
+// --- Cinematic Shorts Camera Angles & FOV (Bounding-Box Distance Multipliers) ---
+function getFocusBounds(useWholeScene = false) {
+  const box = new THREE.Box3();
+  if (useWholeScene || !selectedObject) {
+    if (workspace.children.length > 0) box.setFromObject(workspace);
+    else box.set(new THREE.Vector3(-12, 0, -12), new THREE.Vector3(12, 10, 12));
+  } else {
+    box.setFromObject(selectedObject);
   }
-  return new THREE.Vector3(0, 3, 2);
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  box.getCenter(center);
+  box.getSize(size);
+  const radius = Math.max(1.8, size.length() * 0.5);
+  return { box, center, size, radius };
 }
 
 function setCameraAngle(angleName) {
   detachCameraMount();
-  const c = getFocusCenter();
   const presets = {
-    hero:     { offset: [12, 8, 16],      fov: 60, roll: 0 },
-    closeup:  { offset: [0, 1.4, 5.5],    fov: 45, roll: 0 },
-    low:      { offset: [4, -1.2, 8],     fov: 70, roll: 0 },
-    ots:      { offset: [3.2, 2.2, -5.5], fov: 55, roll: 0 },
-    side:     { offset: [14, 1.5, 0],     fov: 55, roll: 0 },
-    top:      { offset: [0, 26, 0.05],    fov: 60, roll: 0 },
-    citywide: { offset: [38, 28, 48],     fov: 65, roll: 0 },
-    dutch:    { offset: [7, 2.5, 9],      fov: 75, roll: 0.22 }
+    hero:     { dir: [0.55, 0.28, 0.78],   fov: 50, mult: 1.35, roll: 0 },
+    closeup:  { dir: [0.16, 0.08, 0.98],   fov: 42, mult: 0.72, roll: 0, focusHead: true },
+    low:      { dir: [0.35, -0.18, 0.92],  fov: 62, mult: 1.25, roll: 0 },
+    ots:      { dir: [0.52, 0.25, -0.82],  fov: 50, mult: 1.05, roll: 0 },
+    side:     { dir: [0.99, 0.12, 0.08],   fov: 48, mult: 1.45, roll: 0 },
+    top:      { dir: [0.0, 0.99, 0.08],    fov: 55, mult: 1.65, roll: 0 },
+    citywide: { dir: [0.52, 0.42, 0.74],   fov: 60, mult: 1.15, roll: 0, wholeScene: true },
+    dutch:    { dir: [0.55, 0.20, 0.81],   fov: 62, mult: 1.25, roll: 0.20 }
   };
   const p = presets[angleName] || presets.hero;
-  const targetPos = angleName === 'citywide'
-    ? new THREE.Vector3(0, 4, 0)
-    : c.clone();
-  const camPos = targetPos.clone().add(new THREE.Vector3(...p.offset));
-  if (camPos.y < 0.8) camPos.y = 0.8;
+  const { center, size, radius } = getFocusBounds(!!p.wholeScene);
+
+  // Target head/upper third on Close-Up for R6 rigs so lens is NEVER inside the torso!
+  const targetPos = center.clone();
+  if (p.focusHead && selectedObject?.userData?.isR6Rig && selectedObject.userData.limbs?.Head) {
+    selectedObject.userData.limbs.Head.getWorldPosition(targetPos);
+  } else if (p.focusHead) {
+    targetPos.y += size.y * 0.25;
+  }
+
+  const effRadius = p.focusHead ? Math.max(1.2, size.y * 0.34) : radius;
+  const halfFovRad = THREE.MathUtils.degToRad(p.fov * 0.5);
+  const aspect = Math.max(0.4, camera.aspect || (9 / 16));
+  // Account for narrow 9:16 horizontal FOV so wide objects stay cleanly inside frame!
+  const horizHalfFov = Math.atan(Math.tan(halfFovRad) * aspect);
+  const limitingSin = Math.sin(Math.min(halfFovRad, horizHalfFov));
+  const dist = (effRadius / Math.max(0.2, limitingSin)) * p.mult;
+
+  const dirVec = new THREE.Vector3(...p.dir).normalize();
+  const camPos = targetPos.clone().addScaledVector(dirVec, dist);
+  if (camPos.y < 1.0) camPos.y = 1.0;
 
   camTransition = {
     startPos: camera.position.clone(),
@@ -2510,7 +2735,7 @@ function setCameraAngle(angleName) {
     endTarget: targetPos,
     startFov: camera.fov,
     endFov: p.fov,
-    startRoll: camera.rotation.z,
+    startRoll: 0,
     endRoll: p.roll,
     progress: 0
   };
@@ -2547,13 +2772,24 @@ document.getElementById('btn-reset-cam').onclick = () => setCameraAngle('hero');
 document.getElementById('btn-duplicate').onclick = duplicateSelected;
 document.getElementById('btn-delete').onclick = () => deleteObject(selectedObject);
 
-// Shorts 9:16 Overlay
-document.getElementById('btn-shorts-mode').onclick = (e) => {
-  shortsMode = !shortsMode;
-  e.currentTarget.classList.toggle('active', shortsMode);
-  document.getElementById('shorts-overlay').classList.toggle('hidden', !shortsMode);
-  updateCaptionPreview(playTime);
-};
+// True 9:16 Viewport Toggle (9:16 is the DEFAULT so preview matches 1080x1920 export pixel-for-pixel!)
+let wideViewport = false;
+const btnShortsMode = document.getElementById('btn-shorts-mode');
+if (btnShortsMode) {
+  btnShortsMode.classList.add('active');
+  btnShortsMode.textContent = '9:16 Viewport';
+  btnShortsMode.onclick = (e) => {
+    wideViewport = !wideViewport;
+    shortsMode = !wideViewport;
+    wrapper.classList.toggle('wide-view', wideViewport);
+    e.currentTarget.classList.toggle('active', !wideViewport);
+    e.currentTarget.textContent = wideViewport ? 'Wide Viewport' : '9:16 Viewport';
+    document.getElementById('shorts-overlay').classList.add('hidden'); // viewport itself IS 9:16!
+    handleResize();
+    updateCaptionPreview(playTime);
+  };
+}
+shortsMode = true;
 
 // --- Fixed-Step 1080x1920 @ 30fps Video Export (WebCodecs MP4 + Offline Audio + Eased Shot Moves + Captions) ---
 const btnRecord = document.getElementById('btn-record-video');
@@ -2665,9 +2901,9 @@ btnRecord.onclick = async () => {
   }
 };
 
-// --- Save / Load Place (Complete v2 format including shots, shot list, audio, keyframes, captions, attached props) ---
+// --- Save / Load Place (v3 format: units: 'studs', clothing & hair dataURLs, filename-only audio refs) ---
 document.getElementById('btn-export-json').onclick = async () => {
-  const payload = captureSnapshot(true); // includes base64 audio clips!
+  const payload = captureSnapshot();
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -2695,45 +2931,69 @@ document.getElementById('file-import-json').onchange = async (e) => {
   }
 };
 
-// --- 30-Second IndexedDB Autosave & Reload Recovery Banner ---
+// --- 30-Second IndexedDB Autosave & Reload Recovery Banner (NEVER shown on clean first load!) ---
 setInterval(() => {
   if (isDirty && !recorder.isRecording) {
-    saveAutosave(captureSnapshot(true));
+    saveAutosave(captureSnapshot());
   }
 }, 30_000);
 
 window.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && isDirty && !recorder.isRecording) {
-    saveAutosave(captureSnapshot(true));
+    saveAutosave(captureSnapshot());
   }
 });
 
-(function checkAutosaveOnBoot() {
+// Load scene from URL query parameter (?scene=<url> or ?place=<url>) if provided
+async function tryLoadSceneFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const sceneUrl = params.get('scene') || params.get('place');
+  if (!sceneUrl) return false;
+  try {
+    const resp = await fetch(sceneUrl);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    await applySnapshot(data, { decodeAudio: true });
+    clearDirty();
+    return true;
+  } catch (err) {
+    console.error('Failed to load scene from URL:', sceneUrl, err);
+    alert(`Could not load scene from link: ${err.message || err}`);
+    return false;
+  }
+}
+
+async function checkAutosaveOnBoot() {
+  const loadedFromUrl = await tryLoadSceneFromUrl();
+  if (loadedFromUrl) return;
+
   const meta = getAutosaveMeta();
   if (!meta || !meta.savedAt) return;
+  const saved = await loadAutosave();
+  if (!saved || !saved.snapshot || !Array.isArray(saved.snapshot.items) || saved.snapshot.items.length === 0) {
+    await clearAutosave();
+    return;
+  }
   const banner = document.getElementById('autosave-banner');
   const txt = document.getElementById('autosave-banner-text');
   const restoreBtn = document.getElementById('btn-autosave-restore');
   const dismissBtn = document.getElementById('btn-autosave-dismiss');
   if (!banner || !txt || !restoreBtn || !dismissBtn) return;
 
-  const when = new Date(meta.savedAt).toLocaleString();
+  const when = new Date(saved.savedAt).toLocaleString();
   txt.textContent = `Recovered unsaved autosave from ${when}.`;
   banner.classList.remove('hidden');
 
   restoreBtn.onclick = async () => {
-    const saved = await loadAutosave();
-    if (saved && saved.snapshot) {
-      await applySnapshot(saved.snapshot, { decodeAudio: true });
-      markDirty();
-    }
+    await applySnapshot(saved.snapshot, { decodeAudio: true });
+    markDirty();
     banner.classList.add('hidden');
   };
   dismissBtn.onclick = async () => {
     await clearAutosave();
     banner.classList.add('hidden');
   };
-})();
+}
 
 // --- Keyboard Shortcuts ---
 window.addEventListener('keydown', (e) => {
@@ -2802,12 +3062,29 @@ function initStarterScene() {
   clearDirty();
 }
 initStarterScene();
+checkAutosaveOnBoot();
 
 // --- Resize & Render Loop ---
 function handleResize() {
   if (recorder.isRecording) return; // keep renderer locked at native 1080x1920 while recording!
-  const w = wrapper.clientWidth;
-  const h = wrapper.clientHeight;
+  const canvasEl = renderer.domElement;
+  let w = canvasEl.clientWidth;
+  let h = canvasEl.clientHeight;
+  if (w <= 0 || h <= 0) {
+    h = wrapper.clientHeight;
+    w = wideViewport ? wrapper.clientWidth : Math.round(h * (9 / 16));
+  }
+  if (!wideViewport && wrapper.clientWidth > 0 && wrapper.clientHeight > 0) {
+    const maxH = wrapper.clientHeight;
+    const maxW = wrapper.clientWidth;
+    if (maxH * (9 / 16) <= maxW) {
+      h = maxH;
+      w = Math.round(maxH * (9 / 16));
+    } else {
+      w = maxW;
+      h = Math.round(maxW * (16 / 9));
+    }
+  }
   if (w > 0 && h > 0) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();

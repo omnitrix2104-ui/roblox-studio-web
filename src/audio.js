@@ -389,19 +389,24 @@ export class AudioTrackManager {
     }
   }
 
-  serialize({ includeData = false } = {}) {
+  serialize() {
     return {
       duckingEnabled: this.duckingEnabled,
       duckLevel: this.duckLevel,
       trackVolumes: { ...this.trackVolumes },
       trackMuted: { ...this.trackMuted },
-      clips: this.clips.map((c) => {
-        const base = { ...c };
-        if (includeData && this.rawBase64.has(c.id)) {
-          base.dataBase64 = this.rawBase64.get(c.id);
-        }
-        return base;
-      })
+      clips: this.clips.map((c) => ({
+        id: c.id,
+        name: c.name,
+        filename: c.filename || c.name,
+        track: c.track,
+        mimeType: c.mimeType,
+        duration: c.duration,
+        startTime: c.startTime,
+        volume: c.volume,
+        trimStart: c.trimStart,
+        trimEnd: c.trimEnd
+      }))
     };
   }
 
@@ -427,9 +432,11 @@ export class AudioTrackManager {
     const nextClips = [];
     for (const c of data.clips || []) {
       const id = c.id || `aud_${Date.now()}_${clipCounter++}`;
+      const clipName = c.filename || c.name || 'Audio Clip';
       const clip = {
         id,
-        name: c.name || 'Audio Clip',
+        name: clipName,
+        filename: clipName,
         track: AUDIO_TRACKS.includes(c.track) ? c.track : 'voice',
         mimeType: c.mimeType || 'audio/mpeg',
         duration: Number(c.duration) || 1,

@@ -63,7 +63,98 @@ export function createStudTexture(repeatX = 1, repeatY = 1, isBaseplate = false)
   return tex;
 }
 
-// Authentic Roblox Head Wrap Texture (maps around LatheGeometry cylinder)
+// Crisp flat 256x256 front-only Roblox face decal (transparent background, ZERO highlights/shading/gradients)
+export function createFaceDecalTexture(faceType = 'smile') {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = 128;
+  const cy = 128;
+
+  if (faceType === 'smile') {
+    // Classic flat Roblox ":)" — no eye highlights, no shading
+    ctx.fillStyle = '#111111';
+    ctx.beginPath();
+    ctx.ellipse(cx - 42, cy - 26, 12, 22, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 42, cy - 26, 12, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 12;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 6, 48, 0.2 * Math.PI, 0.8 * Math.PI);
+    ctx.stroke();
+  } else if (faceType === 'shocked') {
+    // Flat "O_O" shocked face — no shading
+    ctx.fillStyle = '#F2F2EE';
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(cx - 44, cy - 26, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 44, cy - 26, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#111111';
+    ctx.beginPath();
+    ctx.arc(cx - 44, cy - 26, 9, 0, Math.PI * 2);
+    ctx.arc(cx + 44, cy - 26, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 40, 22, 30, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (faceType === 'angry') {
+    // Flat ">:(" angry face — no shading
+    ctx.fillStyle = '#111111';
+    ctx.beginPath();
+    ctx.ellipse(cx - 40, cy - 16, 12, 18, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 40, cy - 16, 12, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 12;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 66, cy - 54);
+    ctx.lineTo(cx - 18, cy - 34);
+    ctx.moveTo(cx + 66, cy - 54);
+    ctx.lineTo(cx + 18, cy - 34);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy + 62, 42, 1.2 * Math.PI, 1.8 * Math.PI);
+    ctx.stroke();
+  } else if (faceType === 'cool') {
+    // Flat sunglasses face — ZERO glossy highlight streaks
+    ctx.fillStyle = '#111111';
+    ctx.fillRect(cx - 82, cy - 46, 68, 38);
+    ctx.fillRect(cx + 14, cy - 46, 68, 38);
+    ctx.fillRect(cx - 16, cy - 36, 32, 10);
+
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 11;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 12, 38, 0.15 * Math.PI, 0.72 * Math.PI);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Legacy compatibility wrapper (returns solid skin + crisp unshaded front decal)
 export function createRobloxHeadTexture(skinColor = '#F5CD30', faceType = 'smile') {
   const w = 512;
   const h = 256;
@@ -71,99 +162,12 @@ export function createRobloxHeadTexture(skinColor = '#F5CD30', faceType = 'smile
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-
   ctx.fillStyle = skinColor;
   ctx.fillRect(0, 0, w, h);
-
-  // Front face is centered at u = 0.5 (x = 256)
-  const cx = 256;
-  const cy = 128;
-
-  if (faceType === 'smile') {
-    // Classic Roblox ":)"
-    ctx.fillStyle = '#111111';
-    ctx.beginPath();
-    ctx.ellipse(cx - 28, cy - 16, 7, 13, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + 28, cy - 16, 7, 13, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(cx - 30, cy - 22, 2.5, 0, Math.PI * 2);
-    ctx.arc(cx + 26, cy - 22, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 7;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy + 4, 30, 0.22 * Math.PI, 0.78 * Math.PI);
-    ctx.stroke();
-  } else if (faceType === 'shocked') {
-    // "O_O" Epic shocked Shorts face
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(cx - 28, cy - 18, 15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx + 28, cy - 18, 15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#111111';
-    ctx.beginPath();
-    ctx.arc(cx - 28, cy - 18, 5, 0, Math.PI * 2);
-    ctx.arc(cx + 28, cy - 18, 5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Open O mouth
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 26, 13, 18, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (faceType === 'angry') {
-    // ">:(" Angry face
-    ctx.fillStyle = '#111111';
-    ctx.beginPath();
-    ctx.ellipse(cx - 26, cy - 10, 7, 11, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + 26, cy - 10, 7, 11, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Eyebrows
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 7;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx - 42, cy - 34);
-    ctx.lineTo(cx - 12, cy - 22);
-    ctx.moveTo(cx + 42, cy - 34);
-    ctx.lineTo(cx + 12, cy - 22);
-    ctx.stroke();
-
-    // Frown
-    ctx.beginPath();
-    ctx.arc(cx, cy + 40, 26, 1.2 * Math.PI, 1.8 * Math.PI);
-    ctx.stroke();
-  } else if (faceType === 'cool') {
-    // Sunglasses face
-    ctx.fillStyle = '#111111';
-    ctx.fillRect(cx - 52, cy - 30, 44, 24);
-    ctx.fillRect(cx + 8, cy - 30, 44, 24);
-    ctx.fillRect(cx - 10, cy - 24, 20, 6);
-    ctx.fillStyle = 'rgba(255,255,255,0.4)';
-    ctx.fillRect(cx - 46, cy - 26, 12, 5);
-    ctx.fillRect(cx + 14, cy - 26, 12, 5);
-
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy + 8, 24, 0.15 * Math.PI, 0.72 * Math.PI);
-    ctx.stroke();
+  const decal = createFaceDecalTexture(faceType);
+  if (decal.image) {
+    ctx.drawImage(decal.image, 128, 0, 256, 256);
   }
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;

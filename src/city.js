@@ -132,7 +132,7 @@ function buildFountain(x, z) {
 export function buildPremadeCity() {
   const city = new THREE.Group();
   city.name = 'RobloxCity';
-  city.userData = { isRobloxObject: true, className: 'Model' };
+  city.userData = { isRobloxObject: true, className: 'Model', isSceneKit: true };
 
   // Roads (North-South & East-West avenues)
   const roadNS = createRobloxPart('Block', { name: 'Road_NS', size: [16, 0.2, 160], color: '#2B2D30', material: 'SmoothPlastic', position: [0, 0.1, 0] });

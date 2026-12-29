@@ -234,6 +234,19 @@
       </div>
     </div>
 
+    <!-- Replace vs Add Scene Kit Dialog -->
+    <div id="scene-replace-modal" class="scene-modal-backdrop hidden">
+      <div class="scene-modal">
+        <div class="scene-modal-title" id="scene-modal-title">Load Scene Kit</div>
+        <div class="scene-modal-desc" id="scene-modal-desc">Replace the current city/street set or add alongside it?</div>
+        <div class="scene-modal-actions">
+          <button id="btn-scene-replace" class="tl-btn accent">Replace Scene</button>
+          <button id="btn-scene-add" class="tl-btn">Add Alongside</button>
+          <button id="btn-scene-cancel" class="tl-btn">Cancel</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Main Studio Workspace -->
     <main class="studio-main">
       <!-- Left: Toolbox -->
@@ -255,13 +268,31 @@
           </div>
 
           <div class="toolbox-section">
-            <div class="section-title">R6 Characters (5 Studs)</div>
+            <div class="section-title">R6 Characters — Cast (8)</div>
             <div class="toolbox-grid">
-              <button class="tb-card" id="tb-default"><span>🟧</span>Orange Tee<small>Default R6</small></button>
-              <button class="tb-card" id="tb-noob"><span>🧑</span>Classic Noob<small>R6 Rig</small></button>
-              <button class="tb-card" id="tb-dummy"><span>🤖</span>Grey Dummy<small>R6 Rig</small></button>
-              <button class="tb-card" id="tb-bacon"><span>🥓</span>Bacon Hair<small>R6 Rig</small></button>
+              <button class="tb-card" id="tb-default"><span>🟧</span>Orange Tee<small>Short Hair</small></button>
+              <button class="tb-card" id="tb-noob"><span>🧑</span>Classic Noob<small>No Hair</small></button>
+              <button class="tb-card" id="tb-bacon"><span>🥓</span>Bacon Hair<small>Pal Hair</small></button>
+              <button class="tb-card" id="tb-dummy"><span>🤖</span>Grey Dummy<small>Neutral</small></button>
+              <button class="tb-card" id="tb-alex"><span>😎</span>Alex Hoodie<small>Swept Hair</small></button>
+              <button class="tb-card" id="tb-maya"><span>💚</span>Maya Mint<small>Ponytail</small></button>
+              <button class="tb-card" id="tb-coach"><span>🏀</span>Coach<small>Curly Hair</small></button>
+              <button class="tb-card" id="tb-luna"><span>💙</span>Luna Sky<small>Top Bun</small></button>
               <button class="tb-card" id="tb-bubble"><span>💬</span>Text Bubble<small>Billboard</small></button>
+            </div>
+          </div>
+
+          <div class="toolbox-section">
+            <div class="section-title">Hair Accessories (Attach)</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" data-hair="bacon"><span>🥓</span>Pal Hair<small>Spiky</small></button>
+              <button class="tb-card" data-hair="short"><span>💇</span>Short<small>Classic</small></button>
+              <button class="tb-card" data-hair="swept"><span>🌬️</span>Swept<small>Layered</small></button>
+              <button class="tb-card" data-hair="curly"><span>🌀</span>Curly<small>Blocky</small></button>
+              <button class="tb-card" data-hair="ponytail"><span>🎀</span>Ponytail<small>Back</small></button>
+              <button class="tb-card" data-hair="bun"><span>⚪</span>Top Bun<small>Updo</small></button>
+              <button class="tb-card" data-hair="long"><span>👩</span>Long<small>Curtain</small></button>
+              <button class="tb-card" data-hair="none"><span>🚫</span>No Hair<small>Remove</small></button>
             </div>
           </div>
 
@@ -394,6 +425,7 @@
             <div class="tl-subbar">
               <div class="tl-subbar-left">
                 <button id="tl-add-key" class="tl-btn accent">◆ Keyframe</button>
+                <button id="tl-key-pose-btn" class="tl-btn" title="Key all R6 joint rotations at playhead for blended custom animation">🦴 Key Pose</button>
                 <label class="tl-inline-label">
                   Easing
                   <select id="tl-easing-select" class="tl-select">

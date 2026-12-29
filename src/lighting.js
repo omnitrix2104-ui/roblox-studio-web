@@ -23,16 +23,16 @@ export const DAY_PRESET = {
 export const NIGHT_PRESET = {
   mode: 'night',
   sunOn: false,
-  moonIntensity: 0.5,
-  moonColor: [0.62, 0.72, 0.95],
-  moonElevationDeg: 35,
-  skyHorizon: [0.06, 0.08, 0.16],
-  skyTop: [0.03, 0.04, 0.10],
-  ambientIntensity: 0.25,
-  fogDensity: 0.014,
-  exposure: 1.35,
+  moonIntensity: 1.85,
+  moonColor: [0.68, 0.78, 1.0],
+  moonElevationDeg: 40,
+  skyHorizon: [0.22, 0.30, 0.50],
+  skyTop: [0.12, 0.18, 0.36],
+  ambientIntensity: 0.92,
+  fogDensity: 0.007,
+  exposure: 1.75,
   practicalsOn: true,
-  windowEmissive: 0.8,
+  windowEmissive: 1.1,
   neonEmissive: 1.6
 };
 
@@ -312,7 +312,14 @@ export class LightingController {
       obj.userData.practicalColor = baseColor;
       obj.userData.isWindowPractical = isWindow;
 
-      // Ensure bulb/lamp (non-window) fixtures have one real PointLight sitting inside the bulb!
+      // Clone material so toggling one fixture never mutates another mesh!
+      if (obj.material && !obj.userData._matCloned) {
+        obj.material = obj.material.clone();
+        obj.userData._matCloned = true;
+      }
+
+      // Ensure bulb/lamp (non-window) fixtures have one real PointLight sitting inside the bulb (intensity 1.2, distance 12, decay 2)
+      const isStreetLampBulb = group === 'STREET' && (name.includes('bulb') || parentName.includes('lamp') || parentName.includes('light'));
       let pointLight = obj.userData._pointLightRef || null;
       if (!isWindow && !pointLight) {
         pointLight = new THREE.PointLight(new THREE.Color(baseColor), 0, 12, 2);
@@ -320,6 +327,21 @@ export class LightingController {
         pointLight.visible = false;
         obj.add(pointLight);
         obj.userData._pointLightRef = pointLight;
+      }
+
+      // Street lamps also cast one crisp downward pavement pool via a real SpotLight controlled by the same switch!
+      let poolLight = obj.userData._poolLightRef || null;
+      if (isStreetLampBulb && !poolLight) {
+        poolLight = new THREE.SpotLight(new THREE.Color(baseColor), 0, 26, Math.PI * 0.34, 0.55, 1.0);
+        poolLight.position.set(0, -0.25, 0);
+        poolLight.castShadow = false;
+        poolLight.visible = false;
+        const target = new THREE.Object3D();
+        target.position.set(0, -14, 0);
+        obj.add(target);
+        poolLight.target = target;
+        obj.add(poolLight);
+        obj.userData._poolLightRef = poolLight;
       }
 
       const label = obj.parent && obj.parent !== this.workspace
@@ -334,12 +356,14 @@ export class LightingController {
         baseColor,
         isWindow,
         isNeon,
-        pointLight
+        isStreetLampBulb,
+        pointLight,
+        poolLight
       });
     });
 
     this.practicals = found;
-    this.applyPracticalStates();
+    this.applyPracticalStates(this._lastEvalTime ?? null);
     return this.practicals;
   }
 
@@ -375,6 +399,7 @@ export class LightingController {
   }
 
   applyPracticalStates(time = null) {
+    if (time !== null) this._lastEvalTime = time;
     for (const p of this.practicals) {
       const { on, intensity } = this.getEffectiveState(p, time);
       const mat = p.mesh.material;
@@ -383,12 +408,14 @@ export class LightingController {
       if (on) {
         const col = new THREE.Color(p.baseColor);
         if (p.isWindow) {
-          const winColor = new THREE.Color(1.0, 0.88, 0.62);
+          const winColor = new THREE.Color(1.0, 0.86, 0.56);
+          mat.color.copy(winColor);
           mat.emissive = winColor;
-          mat.emissiveIntensity = Math.max(0.2, Math.min(1.6, this._currentWindowEmissive || 0.8));
+          mat.emissiveIntensity = Math.max(0.4, Math.min(1.6, this._currentWindowEmissive || 1.0));
           mat.roughness = 0.1;
-          mat.opacity = 0.72;
+          mat.opacity = 0.85;
         } else {
+          mat.color.copy(col);
           mat.emissive = col;
           mat.emissiveIntensity = 1.6;
           mat.roughness = 0.25;
@@ -402,15 +429,21 @@ export class LightingController {
           p.pointLight.decay = 2;
           p.pointLight.visible = intensity > 0.01;
         }
+        if (p.poolLight) {
+          p.poolLight.color.copy(col);
+          p.poolLight.intensity = intensity * 32.0; // crisp visible pavement pool directly under each lamp
+          p.poolLight.visible = intensity > 0.01;
+        }
       } else {
-        // Off state: fixture stays in place! Glass reads flat pale grey, roughness 0.4, emissive 0
+        // Off state: fixture mesh STAYS visible! Glass reads flat pale grey, roughness 0.4, emissive 0, lights 0
         if (mat.emissive) {
           mat.emissive.setHex(0x000000);
           mat.emissiveIntensity = 0;
         }
         if (p.isWindow) {
+          mat.color.set(p.mesh.userData?.brickColor || '#9CB8D4');
           mat.roughness = 0.1;
-          mat.opacity = p.mesh.userData?.transparency !== undefined ? Math.max(0.1, 1 - p.mesh.userData.transparency) : 0.35;
+          mat.opacity = p.mesh.userData?.transparency !== undefined ? Math.max(0.15, 1 - p.mesh.userData.transparency) : 0.35;
         } else {
           mat.color.set('#B8BDC4');
           mat.roughness = 0.4;
@@ -421,6 +454,10 @@ export class LightingController {
           p.pointLight.intensity = 0;
           p.pointLight.visible = false;
         }
+        if (p.poolLight) {
+          p.poolLight.intensity = 0;
+          p.poolLight.visible = false;
+        }
       }
     }
   }
@@ -428,7 +465,7 @@ export class LightingController {
   setGroupOverride(group, state) {
     if (!PRACTICAL_GROUPS.includes(group)) return;
     this.groupOverrides[group] = state; // true | false | null
-    this.applyPracticalStates();
+    this.applyPracticalStates(this._lastEvalTime ?? null);
   }
 
   setLightOverride(id, patch = {}) {
@@ -436,7 +473,7 @@ export class LightingController {
     if (patch.on !== undefined) cur.on = patch.on;
     if (patch.intensity !== undefined) cur.intensity = Math.max(0, Math.min(4, Number(patch.intensity) || 0));
     this.lightOverrides.set(id, cur);
-    this.applyPracticalStates();
+    this.applyPracticalStates(this._lastEvalTime ?? null);
   }
 
   // Single timeline event (ON/OFF hold, NOT an animation curve)

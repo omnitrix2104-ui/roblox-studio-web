@@ -1,22 +1,46 @@
 import * as THREE from 'three';
 import {
-  createRobloxHeadTexture,
+  createFaceDecalTexture,
   createBaconTorsoTexture,
   createJeansLegTexture
 } from './textures.js';
 
 let rigCounter = 1;
 
+export const HAIR_STYLES = [
+  { id: 'none', label: 'None (Bald)' },
+  { id: 'bacon', label: 'Pal Hair (Bacon)' },
+  { id: 'short', label: 'Classic Short' },
+  { id: 'swept', label: 'Side Swept' },
+  { id: 'curly', label: 'Curly Block' },
+  { id: 'ponytail', label: 'Ponytail' },
+  { id: 'bun', label: 'Top Bun' },
+  { id: 'long', label: 'Long Hair' }
+];
+
+export const HAIR_COLORS = [
+  { name: 'Dark Brown', hex: '#4A3321' },
+  { name: 'Chestnut', hex: '#694028' },
+  { name: 'Black', hex: '#1E1D1C' },
+  { name: 'Blonde', hex: '#C9A255' },
+  { name: 'Auburn', hex: '#7D3B26' },
+  { name: 'Slate Grey', hex: '#5D626B' },
+  { name: 'Blue', hex: '#2F5E9E' }
+];
+
+// 8 assembled R6 cast presets (head, removable hair, per-limb colors, shirt, pants, face)
+// ZERO peach skin tone on Bacon or any default preset — classic Roblox colors!
 export const RIG_PRESETS = {
   Default: {
-    name: 'Character',
+    name: 'OrangeTee',
     head: '#E8E6E0',
-    torso: '#D97B3B',     // plain orange tee (muted 30-60% sat)
-    leftArm: '#F0F0EB',   // white arms (no pure white)
+    torso: '#D97B3B',
+    leftArm: '#F0F0EB',
     rightArm: '#F0F0EB',
-    leftLeg: '#2D4D75',   // plain dark blue jeans
+    leftLeg: '#2D4D75',
     rightLeg: '#2D4D75',
-    hair: null,
+    hairStyle: 'short',
+    hairColor: '#4A3321',
     clothing: 'classic',
     face: 'smile'
   },
@@ -28,19 +52,21 @@ export const RIG_PRESETS = {
     rightArm: '#F5CD30',
     leftLeg: '#A4BD47',
     rightLeg: '#A4BD47',
-    hair: null,
+    hairStyle: 'none',
+    hairColor: '#4A3321',
     clothing: 'classic',
     face: 'smile'
   },
   Bacon: {
     name: 'BaconHair',
-    head: '#EAB892',
-    torso: '#1E293B',
-    leftArm: '#1E293B',
-    rightArm: '#1E293B',
+    head: '#F5CD30',     // classic yellow rounded head — NO skin tone!
+    torso: '#2B3544',
+    leftArm: '#2B3544',
+    rightArm: '#2B3544',
     leftLeg: '#2E4057',
     rightLeg: '#2E4057',
-    hair: '#694028',
+    hairStyle: 'bacon',  // separate removable hair accessory!
+    hairColor: '#694028',
     clothing: 'bacon',
     face: 'smile'
   },
@@ -52,9 +78,62 @@ export const RIG_PRESETS = {
     rightArm: '#A3A2A5',
     leftLeg: '#A3A2A5',
     rightLeg: '#A3A2A5',
-    hair: null,
+    hairStyle: 'none',
+    hairColor: '#5D626B',
     clothing: 'classic',
     face: 'smile'
+  },
+  Alex: {
+    name: 'Alex',
+    head: '#F5CD30',
+    torso: '#B8453E',
+    leftArm: '#B8453E',
+    rightArm: '#B8453E',
+    leftLeg: '#3A404D',
+    rightLeg: '#3A404D',
+    hairStyle: 'swept',
+    hairColor: '#3B281E',
+    clothing: 'classic',
+    face: 'cool'
+  },
+  Maya: {
+    name: 'Maya',
+    head: '#E8E6E0',
+    torso: '#4A9E86',
+    leftArm: '#E8E6E0',
+    rightArm: '#E8E6E0',
+    leftLeg: '#2D3D5C',
+    rightLeg: '#2D3D5C',
+    hairStyle: 'ponytail',
+    hairColor: '#5E3A26',
+    clothing: 'classic',
+    face: 'smile'
+  },
+  Coach: {
+    name: 'Coach',
+    head: '#F5CD30',
+    torso: '#6B4C9A',
+    leftArm: '#F5CD30',
+    rightArm: '#F5CD30',
+    leftLeg: '#333640',
+    rightLeg: '#333640',
+    hairStyle: 'curly',
+    hairColor: '#1E1D1C',
+    clothing: 'classic',
+    face: 'angry'
+  },
+  Luna: {
+    name: 'Luna',
+    head: '#E8E6E0',
+    torso: '#4A83BD',
+    leftArm: '#4A83BD',
+    rightArm: '#4A83BD',
+    leftLeg: '#4D5566',
+    rightLeg: '#4D5566',
+    hairStyle: 'bun',
+    hairColor: '#7B5434',
+    clothing: 'classic',
+    face: 'shocked'
   }
 };
 
@@ -70,59 +149,110 @@ function createRobloxHeadGeometry() {
     new THREE.Vector2(0.42, 0.60),
     new THREE.Vector2(0.0, 0.60)
   ];
-  const geo = new THREE.LatheGeometry(pts, 28);
-  // In Three.js LatheGeometry, u=0.5 (phi=PI) lies at -Z; rotate by PI so the face points +Z (front)
-  geo.rotateY(Math.PI);
-  return geo;
+  return new THREE.LatheGeometry(pts, 32);
 }
 
-// 3D Spiky Roblox "Pal Hair" (Bacon Hair)
-function createBaconHairMesh(colorHex = '#694028') {
-  const hairGroup = new THREE.Group();
-  hairGroup.name = 'PalHair';
+// Front-only curved decal shell with exact 1:1 arc-length UVs (width = 0.606 * 1.15 = 0.697, height = 0.697)
+// Spans ±33° around +Z front: crisp & unstretched at 0° and 45°, cleanly gone at 90° side!
+function createFrontFaceDecalGeometry() {
+  const radius = 0.606;
+  const arcAngle = 1.15; // radians (~66° total)
+  const height = radius * arcAngle; // exact 1:1 square aspect ratio!
+  return new THREE.CylinderGeometry(
+    radius,
+    radius,
+    height,
+    24,
+    1,
+    true,
+    -arcAngle / 2,
+    arcAngle
+  );
+}
+
+// Modular attachable 3D Roblox blocky hair meshes (separate child of Head — add/swap/remove anytime)
+export function createHairMesh(style = 'short', colorHex = '#4A3321') {
+  if (!style || style === 'none') return null;
+  const g = new THREE.Group();
+  g.name = 'HairAccessory';
+  g.userData = { isHairAccessory: true, hairStyle: style, hairColor: colorHex };
+
   const mat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(colorHex),
     roughness: 0.35,
     metalness: 0.0
   });
 
-  // Main hair cap
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.42, 1.28), mat);
-  cap.position.set(0, 0.48, -0.04);
-  cap.castShadow = true;
-  hairGroup.add(cap);
+  const addBox = (w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    m.castShadow = true;
+    m.userData = { isHairMesh: true };
+    g.add(m);
+    return m;
+  };
 
-  // Back hair curtain
-  const back = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.75, 0.32), mat);
-  back.position.set(0, 0.14, -0.54);
-  back.castShadow = true;
-  hairGroup.add(back);
+  if (style === 'bacon') {
+    addBox(1.28, 0.36, 1.28, 0, 0.50, -0.04);
+    addBox(1.26, 0.72, 0.28, 0, 0.16, -0.54);
+    addBox(0.22, 0.52, 0.68, -0.58, 0.28, -0.18);
+    addBox(0.22, 0.52, 0.68, 0.58, 0.28, -0.18);
+    [
+      { pos: [-0.36, 0.74, 0.30], rot: [0.35, 0, 0.2], scale: [0.36, 0.32, 0.46] },
+      { pos: [0.0, 0.78, 0.34], rot: [0.4, 0, -0.05], scale: [0.38, 0.36, 0.50] },
+      { pos: [0.36, 0.73, 0.28], rot: [0.3, 0, -0.22], scale: [0.34, 0.30, 0.44] },
+      { pos: [-0.22, 0.76, -0.15], rot: [-0.2, 0, 0.15], scale: [0.42, 0.34, 0.46] },
+      { pos: [0.24, 0.75, -0.18], rot: [-0.25, 0, -0.15], scale: [0.42, 0.32, 0.46] }
+    ].forEach((s) => {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1, 4), mat);
+      spike.position.set(...s.pos);
+      spike.rotation.set(...s.rot);
+      spike.scale.set(...s.scale);
+      spike.castShadow = true;
+      spike.userData = { isHairMesh: true };
+      g.add(spike);
+    });
+  } else if (style === 'short') {
+    addBox(1.26, 0.34, 1.26, 0, 0.50, -0.04);
+    addBox(1.22, 0.52, 0.24, 0, 0.22, -0.55);
+    addBox(0.18, 0.38, 0.58, -0.58, 0.32, -0.20);
+    addBox(0.18, 0.38, 0.58, 0.58, 0.32, -0.20);
+    addBox(1.18, 0.18, 0.22, 0, 0.44, 0.52);
+  } else if (style === 'swept') {
+    addBox(1.28, 0.36, 1.28, 0, 0.50, -0.04);
+    addBox(1.24, 0.62, 0.26, 0, 0.20, -0.55);
+    addBox(0.20, 0.44, 0.65, -0.58, 0.30, -0.18);
+    addBox(0.20, 0.44, 0.65, 0.58, 0.30, -0.18);
+    addBox(0.95, 0.28, 0.46, -0.16, 0.58, 0.38, 0.15, 0, -0.18);
+  } else if (style === 'curly') {
+    addBox(1.26, 0.34, 1.24, 0, 0.48, -0.06);
+    [
+      [-0.42, 0.66, 0.24], [0.0, 0.72, 0.28], [0.42, 0.66, 0.22],
+      [-0.42, 0.68, -0.22], [0.0, 0.72, -0.24], [0.42, 0.68, -0.22],
+      [-0.58, 0.38, -0.10], [0.58, 0.38, -0.10], [0, 0.34, -0.58]
+    ].forEach(([cx, cy, cz]) => addBox(0.46, 0.38, 0.46, cx, cy, cz));
+  } else if (style === 'ponytail') {
+    addBox(1.26, 0.36, 1.26, 0, 0.50, -0.04);
+    addBox(1.24, 0.56, 0.28, 0, 0.22, -0.54);
+    addBox(0.18, 0.44, 0.62, -0.58, 0.30, -0.18);
+    addBox(0.18, 0.44, 0.62, 0.58, 0.30, -0.18);
+    addBox(0.48, 0.92, 0.42, 0, 0.04, -0.82, 0.28, 0, 0);
+  } else if (style === 'bun') {
+    addBox(1.26, 0.36, 1.26, 0, 0.50, -0.04);
+    addBox(1.24, 0.52, 0.26, 0, 0.24, -0.54);
+    addBox(0.20, 0.42, 0.62, -0.58, 0.30, -0.18);
+    addBox(0.20, 0.42, 0.62, 0.58, 0.30, -0.18);
+    addBox(0.56, 0.48, 0.56, 0, 0.86, -0.14);
+  } else if (style === 'long') {
+    addBox(1.28, 0.36, 1.28, 0, 0.50, -0.04);
+    addBox(1.30, 1.38, 0.32, 0, -0.16, -0.56);
+    addBox(0.22, 1.15, 0.56, -0.60, -0.08, -0.22);
+    addBox(0.22, 1.15, 0.56, 0.60, -0.08, -0.22);
+    addBox(1.18, 0.20, 0.22, 0, 0.44, 0.52);
+  }
 
-  // Sideburns
-  const leftSide = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.55, 0.75), mat);
-  leftSide.position.set(-0.58, 0.25, -0.15);
-  const rightSide = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.55, 0.75), mat);
-  rightSide.position.set(0.58, 0.25, -0.15);
-  hairGroup.add(leftSide, rightSide);
-
-  // Iconic spiky bacon tufts on top & front
-  const spikes = [
-    { pos: [-0.36, 0.74, 0.35], rot: [0.35, 0, 0.2], scale: [0.36, 0.34, 0.48] },
-    { pos: [0.0, 0.78, 0.38], rot: [0.4, 0, -0.05], scale: [0.38, 0.38, 0.52] },
-    { pos: [0.36, 0.73, 0.32], rot: [0.3, 0, -0.22], scale: [0.34, 0.32, 0.46] },
-    { pos: [-0.22, 0.76, -0.15], rot: [-0.2, 0, 0.15], scale: [0.42, 0.36, 0.48] },
-    { pos: [0.24, 0.75, -0.18], rot: [-0.25, 0, -0.15], scale: [0.42, 0.34, 0.48] }
-  ];
-  spikes.forEach((s) => {
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1, 4), mat);
-    spike.position.set(...s.pos);
-    spike.rotation.set(...s.rot);
-    spike.scale.set(...s.scale);
-    spike.castShadow = true;
-    hairGroup.add(spike);
-  });
-
-  return hairGroup;
+  return g;
 }
 
 function makeLimbMat(colorHex, mapTex = null) {
@@ -137,10 +267,57 @@ function makeLimbMat(colorHex, mapTex = null) {
 export function setRigFace(rig, faceType = 'smile') {
   if (!rig?.userData?.isR6Rig) return;
   rig.userData.faceType = faceType;
-  const head = rig.userData.limbs.Head;
-  const skinColor = head.userData.brickColor || '#F5CD30';
-  head.material.map = createRobloxHeadTexture(skinColor, faceType);
-  head.material.needsUpdate = true;
+  rig.userData.customFaceDataUrl = null;
+  const decal = rig.userData.faceDecalMesh;
+  if (decal) {
+    decal.material.map = createFaceDecalTexture(faceType);
+    decal.material.needsUpdate = true;
+  }
+}
+
+export function setRigHair(rig, style = 'none', colorHex = null) {
+  if (!rig?.userData?.isR6Rig) return;
+  const head = rig.userData.limbs?.Head;
+  if (!head) return;
+  const nextStyle = HAIR_STYLES.some((s) => s.id === style) ? style : 'none';
+  const nextColor = colorHex || rig.userData.hairColor || '#4A3321';
+
+  // Remove any previous hair accessory cleanly
+  const prev = head.children.filter((c) => c.userData?.isHairAccessory || c.name === 'PalHair');
+  prev.forEach((p) => head.remove(p));
+
+  rig.userData.hairStyle = nextStyle;
+  rig.userData.hairColor = nextColor;
+  const mesh = createHairMesh(nextStyle, nextColor);
+  if (mesh) head.add(mesh);
+}
+
+export function setRigLimbColor(rig, limbName, colorHex) {
+  if (!rig?.userData?.isR6Rig || !colorHex) return;
+  const limb = rig.userData.limbs?.[limbName];
+  if (!limb) return;
+  if (!rig.userData.limbColors) rig.userData.limbColors = {};
+  rig.userData.limbColors[limbName] = colorHex;
+  limb.userData.brickColor = colorHex;
+
+  if (limbName === 'Head') {
+    limb.material.color.set(colorHex);
+    limb.material.needsUpdate = true;
+  } else if (limbName === 'Torso') {
+    if (!rig.userData.customShirtDataUrl) {
+      limb.material = makeLimbMat(colorHex);
+    }
+  } else if (limb.isGroup) {
+    const isArm = limbName === 'LeftArm' || limbName === 'RightArm';
+    const isLeg = limbName === 'LeftLeg' || limbName === 'RightLeg';
+    const hasCustomMap = (isArm && rig.userData.customShirtDataUrl) || (isLeg && rig.userData.customPantsDataUrl);
+    if (!hasCustomMap) {
+      const mainMesh = limb.children.find((m) => m.isMesh && !m.userData?.isHairMesh);
+      if (mainMesh) {
+        mainMesh.material = makeLimbMat(colorHex);
+      }
+    }
+  }
 }
 
 // Builds an exact-proportion R6 Roblox Character Rig (5.0 studs tall)
@@ -156,9 +333,20 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
     className: 'Model',
     rigPreset: presetKey,
     faceType: preset.face || 'smile',
+    hairStyle: preset.hairStyle || 'none',
+    hairColor: preset.hairColor || '#4A3321',
+    limbColors: {
+      Head: preset.head,
+      Torso: preset.torso,
+      LeftArm: preset.leftArm,
+      RightArm: preset.rightArm,
+      LeftLeg: preset.leftLeg,
+      RightLeg: preset.rightLeg
+    },
     activeAnim: 'idle',
     animSpeed: 1.0,
-    limbs: {}
+    limbs: {},
+    faceDecalMesh: null
   };
 
   // Torso: 2 x 2 x 1 studs (Y = 2 to 4, center at 3)
@@ -166,8 +354,8 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
   if (preset.clothing === 'bacon') {
     const jacketTex = createBaconTorsoTexture();
     const sideMat = makeLimbMat(preset.torso);
-    const frontBackMat = makeLimbMat('#ffffff', jacketTex);
-    torsoMat = [sideMat, sideMat, sideMat, sideMat, frontBackMat, sideMat];
+    const frontMat = makeLimbMat('#ffffff', jacketTex);
+    torsoMat = [sideMat, sideMat, sideMat, sideMat, frontMat, sideMat];
   } else {
     torsoMat = makeLimbMat(preset.torso);
   }
@@ -180,12 +368,11 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
   rig.add(torso);
   rig.userData.limbs.Torso = torso;
 
-  // Head: Authentic rounded cylinder (1.2 x 1.2 x 1.2 studs, center at Y = 4.6)
-  const headTex = createRobloxHeadTexture(preset.head, preset.face || 'smile');
+  // Head: Solid flat-colored rounded cylinder + separate front-only non-stretched FaceDecal mesh!
   const headMat = new THREE.MeshStandardMaterial({
-    map: headTex,
-    roughness: 0.38,
-    metalness: 0.04
+    color: new THREE.Color(preset.head),
+    roughness: 0.28,
+    metalness: 0.0
   });
   const head = new THREE.Mesh(createRobloxHeadGeometry(), headMat);
   head.position.set(0, 4.6, 0);
@@ -193,89 +380,74 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
   head.castShadow = true;
   head.receiveShadow = true;
   head.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: preset.head, materialType: 'SmoothPlastic' };
+
+  const faceDecalMat = new THREE.MeshStandardMaterial({
+    map: createFaceDecalTexture(preset.face || 'smile'),
+    transparent: true,
+    alphaTest: 0.02,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    roughness: 0.45,
+    metalness: 0.0,
+    side: THREE.FrontSide
+  });
+  const faceDecal = new THREE.Mesh(createFrontFaceDecalGeometry(), faceDecalMat);
+  faceDecal.name = 'FaceDecal';
+  faceDecal.userData = { redirectSelect: head, isFaceDecal: true };
+  head.add(faceDecal);
+  rig.userData.faceDecalMesh = faceDecal;
+
   rig.add(head);
   rig.userData.limbs.Head = head;
 
-  // Optional 3D Bacon Hair
-  if (preset.hair) {
-    head.add(createBaconHairMesh(preset.hair));
+  // Attachable removable hair accessory
+  if (preset.hairStyle && preset.hairStyle !== 'none') {
+    setRigHair(rig, preset.hairStyle, preset.hairColor);
   }
 
   // Arms: 1 x 2 x 1 studs, pivoted at shoulder (Y = 3.85)
-  const armMats = (armColor) => {
+  const makeArmPivot = (name, x, color) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, 3.85, 0);
+    pivot.name = name;
+    pivot.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: color, materialType: 'SmoothPlastic' };
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), makeLimbMat(color));
+    mesh.position.set(0, -0.85, 0);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData = { redirectSelect: pivot };
+    pivot.add(mesh);
     if (preset.clothing === 'bacon') {
-      // Jacket sleeve + skin hand at bottom
-      return makeLimbMat(armColor);
+      const hand = new THREE.Mesh(new THREE.BoxGeometry(1.01, 0.45, 1.01), makeLimbMat(preset.head));
+      hand.position.set(0, -1.65, 0);
+      hand.userData = { redirectSelect: pivot, isHandOverlay: true };
+      pivot.add(hand);
     }
-    return makeLimbMat(armColor);
+    rig.add(pivot);
+    rig.userData.limbs[name] = pivot;
   };
-
-  const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-1.5, 3.85, 0);
-  leftArmPivot.name = 'LeftArm';
-  leftArmPivot.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: preset.leftArm, materialType: 'SmoothPlastic' };
-  const leftArmMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), armMats(preset.leftArm));
-  leftArmMesh.position.set(0, -0.85, 0);
-  leftArmMesh.castShadow = true;
-  leftArmMesh.receiveShadow = true;
-  leftArmMesh.userData = { redirectSelect: leftArmPivot };
-  leftArmPivot.add(leftArmMesh);
-  if (preset.clothing === 'bacon') {
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(1.01, 0.45, 1.01), makeLimbMat(preset.head));
-    hand.position.set(0, -1.65, 0);
-    hand.userData = { redirectSelect: leftArmPivot };
-    leftArmPivot.add(hand);
-  }
-  rig.add(leftArmPivot);
-  rig.userData.limbs.LeftArm = leftArmPivot;
-
-  const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(1.5, 3.85, 0);
-  rightArmPivot.name = 'RightArm';
-  rightArmPivot.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: preset.rightArm, materialType: 'SmoothPlastic' };
-  const rightArmMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), armMats(preset.rightArm));
-  rightArmMesh.position.set(0, -0.85, 0);
-  rightArmMesh.castShadow = true;
-  rightArmMesh.receiveShadow = true;
-  rightArmMesh.userData = { redirectSelect: rightArmPivot };
-  rightArmPivot.add(rightArmMesh);
-  if (preset.clothing === 'bacon') {
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(1.01, 0.45, 1.01), makeLimbMat(preset.head));
-    hand.position.set(0, -1.65, 0);
-    hand.userData = { redirectSelect: rightArmPivot };
-    rightArmPivot.add(hand);
-  }
-  rig.add(rightArmPivot);
-  rig.userData.limbs.RightArm = rightArmPivot;
+  makeArmPivot('LeftArm', -1.5, preset.leftArm);
+  makeArmPivot('RightArm', 1.5, preset.rightArm);
 
   // Legs: 1 x 2 x 1 studs, pivoted at hip (Y = 2.0)
   const legTex = preset.clothing === 'bacon' ? createJeansLegTexture(preset.leftLeg) : null;
-
-  const leftLegPivot = new THREE.Group();
-  leftLegPivot.position.set(-0.5, 2.0, 0);
-  leftLegPivot.name = 'LeftLeg';
-  leftLegPivot.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: preset.leftLeg, materialType: 'SmoothPlastic' };
-  const leftLegMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), makeLimbMat(preset.leftLeg, legTex));
-  leftLegMesh.position.set(0, -1.0, 0);
-  leftLegMesh.castShadow = true;
-  leftLegMesh.receiveShadow = true;
-  leftLegMesh.userData = { redirectSelect: leftLegPivot };
-  leftLegPivot.add(leftLegMesh);
-  rig.add(leftLegPivot);
-  rig.userData.limbs.LeftLeg = leftLegPivot;
-
-  const rightLegPivot = new THREE.Group();
-  rightLegPivot.position.set(0.5, 2.0, 0);
-  rightLegPivot.name = 'RightLeg';
-  rightLegPivot.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: preset.rightLeg, materialType: 'SmoothPlastic' };
-  const rightLegMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), makeLimbMat(preset.rightLeg, legTex));
-  rightLegMesh.position.set(0, -1.0, 0);
-  rightLegMesh.castShadow = true;
-  rightLegMesh.receiveShadow = true;
-  rightLegMesh.userData = { redirectSelect: rightLegPivot };
-  rightLegPivot.add(rightLegMesh);
-  rig.add(rightLegPivot);
-  rig.userData.limbs.RightLeg = rightLegPivot;
+  const makeLegPivot = (name, x, color) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, 2.0, 0);
+    pivot.name = name;
+    pivot.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: color, materialType: 'SmoothPlastic' };
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), makeLimbMat(color, legTex));
+    mesh.position.set(0, -1.0, 0);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData = { redirectSelect: pivot };
+    pivot.add(mesh);
+    rig.add(pivot);
+    rig.userData.limbs[name] = pivot;
+  };
+  makeLegPivot('LeftLeg', -0.5, preset.leftLeg);
+  makeLegPivot('RightLeg', 0.5, preset.rightLeg);
 
   return rig;
 }
@@ -284,6 +456,7 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
 export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
   if (!rig?.userData?.isR6Rig) return;
   const anim = rig.userData.activeAnim || 'idle';
+  if (anim === 'custom') return; // driven by authored per-joint keyframes!
   const { Head, Torso, LeftArm, RightArm, LeftLeg, RightLeg } = rig.userData.limbs;
   const canMove = (limb) => !skipLimbs || !skipLimbs.has(limb.uuid);
 
@@ -299,20 +472,17 @@ export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
 
   const deg = Math.PI / 180;
   if (anim === 'idle') {
-    // 2s loop, torso completely still (no chest breathing), 3° arm sway, 10° head turn
     const phase = (t / 2.0) * Math.PI * 2;
     if (canMove(LeftArm)) LeftArm.rotation.x = Math.sin(phase) * (3 * deg);
     if (canMove(RightArm)) RightArm.rotation.x = -Math.sin(phase) * (3 * deg);
     if (canMove(Head)) Head.rotation.y = Math.sin(phase) * (10 * deg);
   } else if (anim === 'walk') {
-    // 0.8s full cycle, 25° arm swing opposite legs, 30° leg swing
     const s = Math.sin((t / 0.8) * Math.PI * 2);
     if (canMove(LeftLeg)) LeftLeg.rotation.x = s * (30 * deg);
     if (canMove(RightLeg)) RightLeg.rotation.x = -s * (30 * deg);
     if (canMove(LeftArm)) LeftArm.rotation.x = -s * (25 * deg);
     if (canMove(RightArm)) RightArm.rotation.x = s * (25 * deg);
   } else if (anim === 'run') {
-    // 0.5s cycle, 45° arm swing, 12° forward torso lean
     const s = Math.sin((t / 0.5) * Math.PI * 2);
     if (canMove(LeftLeg)) LeftLeg.rotation.x = s * (45 * deg);
     if (canMove(RightLeg)) RightLeg.rotation.x = -s * (45 * deg);
@@ -320,7 +490,6 @@ export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
     if (canMove(RightArm)) RightArm.rotation.x = s * (45 * deg);
     if (canMove(Torso)) Torso.rotation.x = 12 * deg;
   } else if (anim === 'hold') {
-    // Hold object pose: right arm raised straight forward (-90° around X toward +Z front)
     if (canMove(RightArm)) RightArm.rotation.x = -88 * deg;
     if (canMove(LeftArm)) LeftArm.rotation.x = -12 * deg;
     if (canMove(Head)) Head.rotation.x = 4 * deg;
