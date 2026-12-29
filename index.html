@@ -4,8 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Roblox Studio Web — World &amp; Shorts Animator</title>
-  <script type="module" crossorigin src="./assets/index-BFBxm5XE.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-Dbf4i71E.css">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='6' width='20' height='20' rx='4' transform='rotate(12 16 16)' fill='%2300a2ff' stroke='%2366ccff' stroke-width='2'/%3E%3C/svg%3E" />
+  <script type="module" crossorigin src="./assets/index-BqM-bICH.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CnyWZSoO.css">
 </head>
 <body>
   <div id="app">
@@ -15,16 +16,19 @@
         <div class="title-left">
           <div class="studio-logo"></div>
           <span class="title-text">Roblox Studio Web — Shorts Creator Place1</span>
-          <span class="badge-stud">1 Unit = 1 Stud (Exact Proportions)</span>
+          <span class="badge-stud">1 Unit = 1 Stud</span>
+          <span id="rec-format-badge" class="badge-rec-spec" title="Native export specification">1080×1920 · 30fps · 14 Mbps</span>
         </div>
         <div class="title-actions">
-          <button id="btn-export-json" class="top-pill" title="Save Scene JSON">Save Place</button>
-          <button id="btn-import-json" class="top-pill" title="Load Scene JSON">Load Place</button>
+          <button id="btn-undo" class="top-pill" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
+          <button id="btn-redo" class="top-pill" title="Redo (Ctrl+Y)" disabled>↷ Redo</button>
+          <button id="btn-export-json" class="top-pill" title="Save Place JSON (includes scene, keyframes, shots, audio, captions)">Save Place</button>
+          <button id="btn-import-json" class="top-pill" title="Load Place JSON">Load Place</button>
           <input id="file-import-json" type="file" accept=".json" style="display:none" />
           <button id="btn-shorts-mode" class="top-pill shorts-toggle" title="Toggle 9:16 YouTube Shorts Frame">
             📱 9:16 Shorts Frame
           </button>
-          <button id="btn-record-video" class="top-pill record-btn" title="Record Viewport / Shorts Video (.webm)">
+          <button id="btn-record-video" class="top-pill record-btn" title="Render natively at 1080×1920, 30fps, 14 Mbps with audio &amp; captions">
             ⏺ Record Video
           </button>
         </div>
@@ -128,11 +132,14 @@
             <button class="play-btn" id="btn-play-anim" title="Play / Pause Animation Timeline">
               <span class="icon">▶</span><span>Play</span>
             </button>
-            <button class="action-btn" id="btn-reset-cam" title="Reset Camera">
+            <button class="action-btn accent" id="btn-cam-from-here" title="Mount camera on selected character's Head (or selected part) facing forward">
+              <span class="icon">👁</span><span>Camera From Here</span>
+            </button>
+            <button class="action-btn" id="btn-reset-cam" title="Detach mounted camera &amp; return to normal view">
               <span class="icon">🎥</span><span>Reset Cam</span>
             </button>
           </div>
-          <div class="group-label">Playback</div>
+          <div class="group-label">Playback &amp; Camera</div>
         </div>
       </div>
 
@@ -171,7 +178,17 @@
         <div class="ribbon-group">
           <div class="ribbon-buttons">
             <button class="action-btn accent" id="btn-add-keyframe"><span>◆ Add Keyframe</span></button>
-            <button class="action-btn" id="btn-clear-keyframes"><span>🧹 Clear Keys</span></button>
+            <label class="snap-control" title="Easing curve for new / selected keyframe">
+              <span>Easing</span>
+              <select id="ribbon-easing-select">
+                <option value="linear">Linear</option>
+                <option value="ease-in">Ease In</option>
+                <option value="ease-out">Ease Out</option>
+                <option value="hold">Hold</option>
+              </select>
+            </label>
+            <button class="action-btn danger" id="btn-delete-keyframe" title="Delete selected keyframe"><span>🗑 Delete Key</span></button>
+            <button class="action-btn" id="btn-clear-keyframes" title="Clear all keyframes for selected object"><span>🧹 Clear Keys</span></button>
           </div>
           <div class="group-label">Keyframe Timeline</div>
         </div>
@@ -252,10 +269,17 @@
         </div>
       </aside>
 
-      <!-- Center: 3D Viewport + Timeline -->
+      <!-- Center: 3D Viewport + Tabbed Studio Dock -->
       <section class="viewport-column">
         <div class="viewport-wrapper" id="viewport-wrapper">
           <canvas id="studio-canvas"></canvas>
+
+          <!-- Single-word Caption Live Preview (Fixed Style: Big White Bold, Black Outline, 2/3 Down) -->
+          <div id="caption-preview-layer" class="caption-preview-layer">
+            <div id="caption-preview-box" class="caption-preview-box">
+              <span id="caption-preview-word" class="caption-preview-word"></span>
+            </div>
+          </div>
 
           <!-- 9:16 YouTube Shorts Safe-Zone Overlay -->
           <div id="shorts-overlay" class="shorts-overlay hidden">
@@ -276,6 +300,7 @@
             <button class="cam-pill" data-cam="top" title="Top-Down Bird's Eye (6)">Top</button>
             <button class="cam-pill" data-cam="citywide" title="Wide City Shot (7)">City Wide</button>
             <button class="cam-pill" data-cam="dutch" title="Action Dutch Tilt (8)">Tilt</button>
+            <button class="cam-pill cam-pill-mount" id="btn-quick-cam-from-here" title="Mount camera on selected character's Head (or Part)">Cam From Here</button>
             <label class="cam-fov-label" title="Camera Field of View">
               FOV <input type="range" id="cam-fov-slider" min="30" max="95" value="60" />
               <span id="cam-fov-val">60°</span>
@@ -286,34 +311,169 @@
           <div class="viewport-hud">
             <span id="hud-tool">Tool: Select</span>
             <span id="hud-snap">Snap: 1 Stud</span>
+            <span id="hud-mount" class="hidden mount-indicator">Mounted</span>
+            <span id="hud-shot" class="hidden shot-indicator">Shot</span>
             <span id="hud-rec" class="hidden rec-indicator">● REC 00:00</span>
           </div>
 
           <!-- Bottom-left Controls Hint -->
           <div class="viewport-hint">
-            Right-Drag: Orbit · Middle-Drag / Shift+Drag: Pan · Scroll: Zoom · Click: Select · Q/W/E/R: Tools
+            Right-Drag: Orbit · Middle-Drag: Pan · Scroll: Zoom · Click: Select · Q/W/E/R: Tools · Ctrl+Z: Undo · Space: Play
           </div>
         </div>
 
-        <!-- Bottom: Animator Timeline -->
-        <div class="timeline-panel">
+        <!-- Bottom: Tabbed Timeline / Shots / Audio / Captions Dock -->
+        <div class="timeline-panel" id="studio-dock">
           <div class="timeline-header">
             <div class="timeline-controls">
               <button id="tl-play" class="tl-btn">▶ Play</button>
               <button id="tl-stop" class="tl-btn">⏹ Stop</button>
-              <button id="tl-add-key" class="tl-btn accent">◆ Keyframe</button>
               <label class="tl-loop">
                 <input type="checkbox" id="tl-loop-chk" checked /> Loop
               </label>
-              <span id="tl-time-readout" class="tl-time">0.00s / 5.00s</span>
+              <span id="tl-time-readout" class="tl-time">0.00s / 30.00s</span>
+              <label class="tl-duration-wrap" title="Timeline duration in seconds (up to 600s / 10 min)">
+                Len
+                <input type="number" id="tl-duration-input" class="tl-num-input" min="1" max="600" step="1" value="30" />s
+              </label>
+              <div class="tl-dur-presets">
+                <button class="dur-chip" data-dur="15">15s</button>
+                <button class="dur-chip" data-dur="30">30s</button>
+                <button class="dur-chip" data-dur="60">60s</button>
+                <button class="dur-chip" data-dur="180">3m</button>
+              </div>
             </div>
-            <div class="timeline-info" id="tl-selected-info">
-              Select a Part or R6 Rig limb to keyframe
+            <div class="dock-tabs">
+              <button class="dock-tab active" data-dock="timeline">Timeline</button>
+              <button class="dock-tab" data-dock="shots">Shots <span id="badge-shots" class="tab-count">0</span></button>
+              <button class="dock-tab" data-dock="audio">Audio <span id="badge-audio" class="tab-count">0</span></button>
+              <button class="dock-tab" data-dock="captions">Captions <span id="badge-captions" class="tab-count">0</span></button>
             </div>
           </div>
-          <div class="timeline-track-wrap">
-            <input type="range" id="tl-scrubber" min="0" max="5" step="0.02" value="0" class="tl-scrubber" />
-            <div id="tl-keyframes-bar" class="tl-keyframes-bar"></div>
+
+          <!-- DOCK TAB: TIMELINE -->
+          <div class="dock-pane active" id="dock-timeline">
+            <div class="tl-subbar">
+              <div class="tl-subbar-left">
+                <button id="tl-add-key" class="tl-btn accent">◆ Keyframe</button>
+                <label class="tl-inline-label">
+                  Easing
+                  <select id="tl-easing-select" class="tl-select">
+                    <option value="linear">Linear</option>
+                    <option value="ease-in">Ease In</option>
+                    <option value="ease-out">Ease Out</option>
+                    <option value="hold">Hold</option>
+                  </select>
+                </label>
+                <button id="tl-del-key" class="tl-btn danger" disabled title="Delete selected keyframe">🗑 Delete Key</button>
+                <label class="tl-loop" title="Cut between saved camera shots during playback">
+                  <input type="checkbox" id="tl-follow-shots-chk" checked /> Follow Shots
+                </label>
+              </div>
+              <div class="timeline-info" id="tl-selected-info">
+                Select a Part or R6 Rig limb to keyframe
+              </div>
+            </div>
+
+            <div class="timeline-track-wrap">
+              <div id="tl-ruler" class="tl-ruler"></div>
+              <input type="range" id="tl-scrubber" min="0" max="30" step="0.02" value="0" class="tl-scrubber" />
+              <div id="tl-keyframes-bar" class="tl-keyframes-bar" title="Click a keyframe to select &amp; inspect it"></div>
+              <div id="tl-shots-strip" class="tl-shots-strip" title="Shot cuts lane"></div>
+            </div>
+
+            <div class="kf-inspector hidden" id="kf-inspector">
+              <span class="kf-insp-badge" id="kf-insp-label">Key @ 0.00s</span>
+              <label class="tl-inline-label">
+                Time
+                <input type="number" id="kf-insp-time" class="tl-num-input" min="0" step="0.05" />s
+              </label>
+              <label class="tl-inline-label">
+                Easing
+                <select id="kf-insp-easing" class="tl-select">
+                  <option value="linear">Linear</option>
+                  <option value="ease-in">Ease In</option>
+                  <option value="ease-out">Ease Out</option>
+                  <option value="hold">Hold</option>
+                </select>
+              </label>
+              <label class="tl-loop">
+                <input type="checkbox" id="kf-insp-visible" checked /> Visible
+              </label>
+              <label class="tl-inline-label hidden" id="kf-insp-anim-wrap">
+                Anim State
+                <select id="kf-insp-anim" class="tl-select">
+                  <option value="idle">Idle</option>
+                  <option value="walk">Walk</option>
+                  <option value="run">Run</option>
+                  <option value="jump">Jump</option>
+                  <option value="wave">Wave</option>
+                  <option value="dance">Dance</option>
+                  <option value="ragdoll">Fall</option>
+                </select>
+              </label>
+              <button id="kf-insp-delete" class="tl-btn danger">🗑 Delete This Key</button>
+            </div>
+          </div>
+
+          <!-- DOCK TAB: SHOTS -->
+          <div class="dock-pane" id="dock-shots">
+            <div class="tl-subbar">
+              <div class="tl-subbar-left">
+                <input type="text" id="shot-new-name" class="tl-text-input" placeholder="Shot name (e.g. Wide Intro)" />
+                <button id="btn-save-shot" class="tl-btn accent">📷 Save Current Cam as Shot</button>
+                <label class="tl-loop">
+                  <input type="checkbox" id="shots-follow-chk" checked /> Auto-cut on Play
+                </label>
+              </div>
+              <div class="timeline-info">
+                Recording always plays saved shots in order (hard cuts).
+              </div>
+            </div>
+            <div id="shots-list" class="dock-list"></div>
+          </div>
+
+          <!-- DOCK TAB: AUDIO -->
+          <div class="dock-pane" id="dock-audio">
+            <div class="tl-subbar">
+              <div class="tl-subbar-left">
+                <label class="tl-loop">
+                  <input type="checkbox" id="audio-duck-chk" checked /> Duck Music Under Voice
+                </label>
+                <label class="tl-inline-label">
+                  Duck To
+                  <input type="range" id="audio-duck-level" min="0.05" max="0.8" step="0.05" value="0.25" class="mini-range" />
+                  <span id="audio-duck-val">25%</span>
+                </label>
+              </div>
+              <div class="timeline-info">
+                Import .mp3 / .wav / .ogg · Mixed &amp; embedded into recorded file.
+              </div>
+            </div>
+            <div class="audio-tracks-grid" id="audio-tracks-container">
+              <!-- Rendered dynamically by JS -->
+            </div>
+            <input id="file-import-audio" type="file" accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg" style="display:none" />
+          </div>
+
+          <!-- DOCK TAB: CAPTIONS -->
+          <div class="dock-pane" id="dock-captions">
+            <div class="tl-subbar">
+              <div class="tl-subbar-left">
+                <input type="text" id="cap-word-input" class="tl-text-input short" placeholder="Word" />
+                <label class="tl-inline-label">
+                  In <input type="number" id="cap-in-input" class="tl-num-input" min="0" step="0.05" value="0" />s
+                </label>
+                <label class="tl-inline-label">
+                  Out <input type="number" id="cap-out-input" class="tl-num-input" min="0.05" step="0.05" value="0.45" />s
+                </label>
+                <button id="btn-add-caption" class="tl-btn accent">+ Add Word</button>
+              </div>
+              <div class="timeline-info">
+                Fixed style: Big white bold, black outline, 2/3 down frame.
+              </div>
+            </div>
+            <div id="captions-list" class="dock-list captions-grid"></div>
           </div>
         </div>
       </section>
