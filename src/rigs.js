@@ -31,6 +31,9 @@ export const HAIR_COLORS = [
 // Named animation clip specs (length in seconds + stride in studs)
 export const RIG_CLIPS = {
   idle:    { length: 2.0, strideStuds: 0.0 },
+  idleA:   { length: 2.0, strideStuds: 0.0 },
+  idleB:   { length: 2.4, strideStuds: 0.0 },
+  idleC:   { length: 1.8, strideStuds: 0.0 },
   walk:    { length: 0.8, strideStuds: 3.5 },
   run:     { length: 0.5, strideStuds: 6.0 },
   hold:    { length: 1.0, strideStuds: 0.0 },
@@ -591,11 +594,21 @@ export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
   if (canMove(RightLeg)) RightLeg.rotation.set(0, 0, 0);
 
   const deg = Math.PI / 180;
-  if (anim === 'idle') {
-    const phase = (t / RIG_CLIPS.idle.length) * Math.PI * 2;
-    if (canMove(LeftArm)) LeftArm.rotation.x = Math.sin(phase) * (3 * deg);
-    if (canMove(RightArm)) RightArm.rotation.x = -Math.sin(phase) * (3 * deg);
-    if (canMove(Head)) Head.rotation.y = Math.sin(phase) * (10 * deg);
+  if (anim === 'idle' || anim === 'idleA' || anim === 'idleB' || anim === 'idleC') {
+    const clipLen = RIG_CLIPS[anim]?.length || 2.0;
+    const nm = String(rig.name || 'rig');
+    let h = 2166136261;
+    for (let i = 0; i < nm.length; i++) {
+      h ^= nm.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    const phaseOffset = ((h % 1000) / 1000) * Math.PI * 2;
+    const phase = (t / clipLen) * Math.PI * 2 + phaseOffset;
+    const armAmp = anim === 'idleB' ? 4.2 : anim === 'idleC' ? 2.5 : 3.0;
+    const headAmp = anim === 'idleB' ? 12 : anim === 'idleC' ? 8 : 10;
+    if (canMove(LeftArm)) LeftArm.rotation.x = Math.sin(phase) * (armAmp * deg);
+    if (canMove(RightArm)) RightArm.rotation.x = -Math.sin(phase) * (armAmp * deg);
+    if (canMove(Head)) Head.rotation.y = Math.sin(phase) * (headAmp * deg);
   } else if (anim === 'walk') {
     const s = Math.sin((t / RIG_CLIPS.walk.length) * Math.PI * 2);
     if (canMove(LeftLeg)) LeftLeg.rotation.x = s * (30 * deg);

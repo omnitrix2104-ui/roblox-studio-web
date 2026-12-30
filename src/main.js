@@ -4791,6 +4791,36 @@ if (renderResSel) {
   };
 }
 
+// Item 30: Crowd Scatter (Model tab)
+const crowdScatterBtn = document.getElementById('btn-crowd-scatter');
+if (crowdScatterBtn) {
+  crowdScatterBtn.onclick = () => {
+    const count = Math.max(2, Math.min(40, Math.round(Number(document.getElementById('crowd-count-input')?.value) || 10)));
+    const radius = Math.max(2, Math.min(40, Number(document.getElementById('crowd-radius-input')?.value) || 10));
+    let seed = (Math.round(Number(document.getElementById('crowd-seed-input')?.value) || 1) >>> 0) || 1;
+    const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+    const variants = ['idleA', 'idleB', 'idleC'];
+    const presets = ['Noob', 'Bacon', 'Dummy', 'Girl'];
+    pushUndo();
+    for (let i = 0; i < count; i++) {
+      const ang = rnd() * Math.PI * 2;
+      const dist = Math.sqrt(rnd()) * radius;
+      const px = Math.round((Math.cos(ang) * dist) * 20) / 20;
+      const pz = Math.round((Math.sin(ang) * dist) * 20) / 20;
+      const preset = presets[Math.floor(rnd() * presets.length)];
+      const rig = createR6Rig(preset, [px, 0, pz]);
+      rig.name = `Crowd_${i + 1}_${preset}`;
+      rig.rotation.y = rnd() * Math.PI * 2;
+      rig.userData.activeAnim = variants[Math.floor(rnd() * variants.length)];
+      ensurePlaceId(rig);
+      workspace.add(rig);
+    }
+    renderExplorer();
+    updateDockBadges();
+    markDirty();
+  };
+}
+
 // --- Resize & Render Loop ---
 function handleResize() {
   if (recorder.isRecording) return; // keep renderer locked at native 1080x1920 while recording!
