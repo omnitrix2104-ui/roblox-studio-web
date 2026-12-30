@@ -678,6 +678,9 @@ function serializeObjectNode(obj) {
     materialType: obj.userData?.materialType || 'Plastic',
     roughness: obj.userData?.roughness !== undefined ? Number(obj.userData.roughness) : undefined,
     metalness: obj.userData?.metalness !== undefined ? Number(obj.userData.metalness) : undefined,
+    texture: obj.userData?.texture ? { ...obj.userData.texture } : undefined,
+    normalMap: obj.userData?.normalMap ? { ...obj.userData.normalMap } : undefined,
+    roughnessMap: obj.userData?.roughnessMap ? { ...obj.userData.roughnessMap } : undefined,
     transparency: obj.userData?.transparency ?? 0,
     visible: obj.visible,
     castShadow: obj.userData?.castShadow !== undefined ? Boolean(obj.userData.castShadow) : (obj.isMesh ? Boolean(obj.castShadow) : true),
@@ -815,6 +818,26 @@ function deserializeObjectNode(it) {
     if (it.metalness !== undefined && it.metalness !== null) {
       obj.userData.metalness = Math.max(0, Math.min(1, Number(it.metalness)));
       if (obj.material) obj.material.metalness = obj.userData.metalness;
+    }
+    if (it.texture && typeof it.texture === 'object') {
+      obj.userData.texture = {
+        dataUrl: it.texture.dataUrl || null,
+        fit: ['Stretch', 'Tile', 'Planar'].includes(it.texture.fit) ? it.texture.fit : 'Stretch',
+        repeatU: Math.max(1, Math.min(16, Math.round(Number(it.texture.repeatU ?? 1)))),
+        repeatV: Math.max(1, Math.min(16, Math.round(Number(it.texture.repeatV ?? 1))))
+      };
+    }
+    if (it.normalMap && typeof it.normalMap === 'object') {
+      obj.userData.normalMap = {
+        dataUrl: it.normalMap.dataUrl || null,
+        strength: Math.max(0, Math.min(1, Number(it.normalMap.strength ?? 1)))
+      };
+    }
+    if (it.roughnessMap && typeof it.roughnessMap === 'object') {
+      obj.userData.roughnessMap = { dataUrl: it.roughnessMap.dataUrl || null };
+    }
+    if (obj.userData.texture?.dataUrl || obj.userData.normalMap?.dataUrl || obj.userData.roughnessMap?.dataUrl) {
+      applyPartMaps(obj);
     }
     if (it.isSpawnLocation || it.className === 'SpawnLocation') {
       const decalMat = new THREE.MeshStandardMaterial({
@@ -1923,6 +1946,123 @@ function renderProperties() {
     metalInp.onchange = () => pushUndo();
     addRow('Metalness', metalInp);
 
+    const mkMapUpload = (label, key, onUploaded) => {
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display:flex;flex-direction:column;gap:3px;width:100%;';
+      const btns = document.createElement('div');
+      btns.style.cssText = 'display:flex;gap:4px;align-items:center;';
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'tl-btn mini';
+      upBtn.id = `prop-${key}-upload-btn`;
+      upBtn.textContent = obj.userData[key]?.dataUrl ? 'Replace' : 'Upload';
+      const fileIn = document.createElement('input');
+      fileIn.type = 'file';
+      fileIn.accept = 'image/*';
+      fileIn.id = `prop-${key}-file`;
+      fileIn.style.display = 'none';
+      fileIn.onchange = () => {
+        const f = fileIn.files?.[0];
+        if (!f) return;
+        readCappedImageDataUrl(f, 1024, (dataUrl) => {
+          pushUndo();
+          onUploaded(dataUrl);
+          applyPartMaps(obj);
+          renderProperties(obj);
+        });
+      };
+      upBtn.onclick = () => fileIn.click();
+      const clrBtn = document.createElement('button');
+      clrBtn.type = 'button';
+      clrBtn.className = 'tl-btn mini';
+      clrBtn.id = `prop-${key}-clear-btn`;
+      clrBtn.textContent = 'Clear';
+      clrBtn.disabled = !obj.userData[key]?.dataUrl;
+      clrBtn.onclick = () => {
+        pushUndo();
+        if (obj.userData[key]) obj.userData[key].dataUrl = null;
+        applyMaterialUpdate(obj);
+        renderProperties(obj);
+      };
+      btns.append(upBtn, clrBtn, fileIn);
+      wrap.appendChild(btns);
+      return wrap;
+    };
+
+    const texWrap = mkMapUpload('Texture', 'texture', (dataUrl) => {
+      const prev = obj.userData.texture || { fit: 'Stretch', repeatU: 1, repeatV: 1 };
+      obj.userData.texture = { ...prev, dataUrl };
+    });
+    const tCfg = obj.userData.texture || { fit: 'Stretch', repeatU: 1, repeatV: 1 };
+    const tOpts = document.createElement('div');
+    tOpts.style.cssText = 'display:flex;gap:3px;align-items:center;font-size:10px;';
+    const fitSel = document.createElement('select');
+    fitSel.id = 'prop-texture-fit';
+    fitSel.className = 'prop-select';
+    fitSel.style.width = '68px';
+    ['Stretch', 'Tile', 'Planar'].forEach((fm) => {
+      const o = document.createElement('option');
+      o.value = fm; o.textContent = fm;
+      if (tCfg.fit === fm) o.selected = true;
+      fitSel.appendChild(o);
+    });
+    fitSel.onchange = () => {
+      pushUndo();
+      obj.userData.texture = { ...(obj.userData.texture || { dataUrl: null, repeatU: 1, repeatV: 1 }), fit: fitSel.value };
+      applyPartMaps(obj);
+    };
+    const mkRep = (lbl, id, prop) => {
+      const lb = document.createElement('label');
+      lb.style.cssText = 'display:inline-flex;align-items:center;gap:2px;';
+      lb.textContent = lbl;
+      const inp = document.createElement('input');
+      inp.type = 'number'; inp.id = id;
+      inp.min = '1'; inp.max = '16'; inp.step = '1';
+      inp.value = String(tCfg[prop] ?? 1);
+      inp.className = 'prop-input';
+      inp.style.width = '38px';
+      inp.onchange = () => {
+        pushUndo();
+        const v = Math.max(1, Math.min(16, Math.round(Number(inp.value) || 1)));
+        obj.userData.texture = { ...(obj.userData.texture || { dataUrl: null, fit: 'Tile', repeatU: 1, repeatV: 1 }), [prop]: v };
+        applyPartMaps(obj);
+      };
+      lb.appendChild(inp);
+      return lb;
+    };
+    tOpts.append(fitSel, mkRep('U', 'prop-texture-u', 'repeatU'), mkRep('V', 'prop-texture-v', 'repeatV'));
+    texWrap.appendChild(tOpts);
+    addRow('Texture', texWrap);
+
+    const nrmWrap = mkMapUpload('Normal Map', 'normalMap', (dataUrl) => {
+      const prev = obj.userData.normalMap || { strength: 1 };
+      obj.userData.normalMap = { ...prev, dataUrl };
+    });
+    const nCfg = obj.userData.normalMap || { strength: 1 };
+    const nStrRow = document.createElement('label');
+    nStrRow.style.cssText = 'display:inline-flex;align-items:center;gap:4px;font-size:10px;';
+    nStrRow.textContent = 'Normal Strength';
+    const nStr = document.createElement('input');
+    nStr.type = 'number'; nStr.id = 'prop-normal-strength';
+    nStr.min = '0'; nStr.max = '1'; nStr.step = '0.05';
+    nStr.value = String(nCfg.strength ?? 1);
+    nStr.className = 'prop-input';
+    nStr.style.width = '48px';
+    nStr.onchange = () => {
+      pushUndo();
+      const v = Math.max(0, Math.min(1, parseFloat(nStr.value) || 0));
+      obj.userData.normalMap = { ...(obj.userData.normalMap || { dataUrl: null }), strength: v };
+      applyPartMaps(obj);
+    };
+    nStrRow.appendChild(nStr);
+    nrmWrap.appendChild(nStrRow);
+    addRow('Normal Map', nrmWrap);
+
+    const rghWrap = mkMapUpload('Roughness Map', 'roughnessMap', (dataUrl) => {
+      obj.userData.roughnessMap = { dataUrl };
+    });
+    addRow('Roughness Map', rghWrap);
+
     const transInp = document.createElement('input');
     transInp.type = 'range';
     transInp.min = '0';
@@ -1954,6 +2094,87 @@ function renderProperties() {
   }
 }
 
+const _partTexCache = new Map();
+function _loadCachedTex(dataUrl, srgb = true) {
+  const key = `${srgb ? 's' : 'l'}:${dataUrl}`;
+  if (_partTexCache.has(key)) return _partTexCache.get(key);
+  const tex = new THREE.TextureLoader().load(dataUrl);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = 4;
+  _partTexCache.set(key, tex);
+  return tex;
+}
+
+function readCappedImageDataUrl(file, maxDim, cb) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      cb(c.toDataURL('image/png'));
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function _configureMapRepeat(tex, cfg, obj) {
+  const fit = cfg?.fit || 'Stretch';
+  const ru = Math.max(1, Math.min(16, Math.round(Number(cfg?.repeatU ?? 1))));
+  const rv = Math.max(1, Math.min(16, Math.round(Number(cfg?.repeatV ?? 1))));
+  if (fit === 'Tile') {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(ru, rv);
+  } else if (fit === 'Planar') {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(Math.max(0.25, (obj.scale.x || 1) / 4) * ru, Math.max(0.25, (obj.scale.y || 1) / 4) * rv);
+  } else {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(1, 1);
+  }
+  tex.needsUpdate = true;
+}
+
+function applyPartMaps(obj) {
+  const mat = obj?.material;
+  if (!mat) return;
+  const tCfg = obj.userData?.texture;
+  const nCfg = obj.userData?.normalMap;
+  const rCfg = obj.userData?.roughnessMap;
+  if (tCfg?.dataUrl) {
+    const tex = _loadCachedTex(tCfg.dataUrl, true).clone();
+    tex.needsUpdate = true;
+    _configureMapRepeat(tex, tCfg, obj);
+    mat.map = tex;
+  }
+  if (nCfg?.dataUrl) {
+    const ntex = _loadCachedTex(nCfg.dataUrl, false).clone();
+    ntex.needsUpdate = true;
+    _configureMapRepeat(ntex, tCfg, obj);
+    mat.normalMap = ntex;
+    const ns = Math.max(0, Math.min(1, Number(nCfg.strength ?? 1)));
+    mat.normalScale = new THREE.Vector2(ns, ns);
+  } else {
+    mat.normalMap = null;
+  }
+  if (rCfg?.dataUrl) {
+    const rtex = _loadCachedTex(rCfg.dataUrl, false).clone();
+    rtex.needsUpdate = true;
+    _configureMapRepeat(rtex, tCfg, obj);
+    mat.roughnessMap = rtex;
+  } else {
+    mat.roughnessMap = null;
+  }
+  mat.needsUpdate = true;
+}
+
 function applyMaterialUpdate(obj) {
   const color = obj.userData.brickColor || '#A3A2A5';
   const matType = obj.userData.materialType || 'Plastic';
@@ -1962,6 +2183,9 @@ function applyMaterialUpdate(obj) {
   if (obj.userData.roughness !== undefined && mat.roughness !== undefined) mat.roughness = obj.userData.roughness;
   if (obj.userData.metalness !== undefined && mat.metalness !== undefined) mat.metalness = obj.userData.metalness;
   obj.material = mat;
+  if (obj.userData.texture?.dataUrl || obj.userData.normalMap?.dataUrl || obj.userData.roughnessMap?.dataUrl) {
+    applyPartMaps(obj);
+  }
 }
 
 // --- Spawn & Edit Helpers ---
