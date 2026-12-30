@@ -664,6 +664,7 @@ function serializeObjectNode(obj) {
     activeAnim: obj.userData?.activeAnim || 'idle',
     blendTime: obj.userData?.isR6Rig ? Number(obj.userData.blendTime ?? 0.25) : undefined,
     lookAt: obj.userData?.isR6Rig && obj.userData?.lookAt ? { ...obj.userData.lookAt } : undefined,
+    faceWeights: obj.userData?.isR6Rig && obj.userData?.faceWeights ? { ...obj.userData.faceWeights } : undefined,
     customShirtDataUrl: obj.userData?.customShirtDataUrl || null,
     customPantsDataUrl: obj.userData?.customPantsDataUrl || null,
     customFaceDataUrl: obj.userData?.customFaceDataUrl || null,
@@ -742,6 +743,9 @@ function deserializeObjectNode(it) {
     obj.userData.activeAnim = it.activeAnim || 'idle';
     obj.userData.blendTime = it.blendTime !== undefined ? Math.max(0, Math.min(2, Number(it.blendTime))) : 0.25;
     if (it.lookAt && typeof it.lookAt === 'object') obj.userData.lookAt = { ...it.lookAt };
+    if (it.faceWeights && typeof it.faceWeights === 'object') {
+      obj.userData.faceWeights = { ...it.faceWeights };
+    }
     // Restore saved limb pose BEFORE activeAnim so posed rigs never snap back on reload!
     if (it.limbPose?.jointRotations) {
       applyRigPose(obj, it.limbPose);
@@ -1754,8 +1758,64 @@ function renderProperties() {
     faceSel.onchange = () => {
       pushUndo();
       setRigFace(obj, faceSel.value);
+      const nextFw = {};
+      FACE_TYPES.forEach((ft) => { nextFw[ft] = ft === faceSel.value ? 1 : 0; });
+      obj.userData.faceWeights = nextFw;
+      obj.userData._lastFaceBlendSig = '';
+      renderProperties();
     };
     addRow('Face', faceSel);
+
+    // Item 36: Face Weights (all 12 faces 0..1 step 0.05) + Face Blend readout of top 2
+    if (!obj.userData.faceWeights) {
+      const initFw = {};
+      const activeF = obj.userData.faceType || 'smile';
+      FACE_TYPES.forEach((ft) => { initFw[ft] = ft === activeF ? 1 : 0; });
+      obj.userData.faceWeights = initFw;
+    }
+    const fwWrap = document.createElement('div');
+    fwWrap.style.cssText = 'display:flex;flex-direction:column;gap:2px;width:100%;font-size:10px;';
+    const blendReadout = document.createElement('div');
+    blendReadout.id = 'prop-face-blend-readout';
+    blendReadout.style.cssText = 'color:#93c5fd;font-weight:700;margin-bottom:2px;';
+    const updateBlendReadout = (fw) => {
+      const top2 = getTopTwoFaces(fw);
+      blendReadout.textContent = top2.length > 0
+        ? top2.map(([n, w]) => `${n} ${w.toFixed(2)}`).join(' + ')
+        : 'none';
+    };
+    updateBlendReadout(obj.userData.faceWeights);
+    fwWrap.appendChild(blendReadout);
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;';
+    FACE_TYPES.forEach((ft) => {
+      const lbl = document.createElement('label');
+      lbl.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:3px;';
+      const sp = document.createElement('span');
+      sp.textContent = ft.charAt(0).toUpperCase() + ft.slice(1);
+      const sl = document.createElement('input');
+      sl.type = 'range';
+      sl.className = 'face-weight-slider';
+      sl.dataset.face = ft;
+      sl.min = '0'; sl.max = '1'; sl.step = '0.05';
+      sl.value = String(obj.userData.faceWeights[ft] ?? 0);
+      sl.style.width = '54px';
+      const commitFw = () => {
+        const v = Math.max(0, Math.min(1, parseFloat(sl.value) || 0));
+        obj.userData.faceWeights[ft] = Number(v.toFixed(2));
+        applyFaceWeightsToRig(obj, obj.userData.faceWeights);
+        updateBlendReadout(obj.userData.faceWeights);
+        const curK = animator.getKeyframesFor(obj).find((k) => Math.abs(k.time - playTime) < 0.03);
+        if (curK) curK.faceWeights = { ...obj.userData.faceWeights };
+        markDirty();
+      };
+      sl.oninput = commitFw;
+      sl.onchange = () => { pushUndo(); commitFw(); };
+      lbl.append(sp, sl);
+      grid.appendChild(lbl);
+    });
+    fwWrap.appendChild(grid);
+    addRow('Face Blend', fwWrap);
 
     // Attachable Hair Style + Colour + Remove
     const hairWrap = document.createElement('div');
@@ -2979,6 +3039,40 @@ function applyLookAtForRig(rig, cfg, activeCam) {
   }
 }
 
+function getTopTwoFaces(fw) {
+  if (!fw || typeof fw !== 'object') return [];
+  return Object.entries(fw)
+    .map(([k, v]) => [k, Math.max(0, Math.min(1, Number(v) || 0))])
+    .filter(([, v]) => v > 0.001)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2);
+}
+
+function applyFaceWeightsToRig(rig, fw) {
+  if (!rig?.userData?.faceDecalMesh || !fw || rig.userData.customFaceDataUrl) return;
+  const top2 = getTopTwoFaces(fw);
+  if (top2.length === 0) return;
+  const sig = top2.map(([n, w]) => `${n}:${w.toFixed(2)}`).join('|');
+  if (rig.userData._lastFaceBlendSig === sig) return;
+  rig.userData._lastFaceBlendSig = sig;
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 256, 256);
+  const sum = Math.max(0.001, top2.reduce((acc, [, w]) => acc + w, 0));
+  for (const [name, w] of top2) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, top2.length === 1 ? 1 : w / sum));
+    drawFaceOnCanvas(ctx, name, 256);
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  rig.userData.faceDecalMesh.material.map = tex;
+  rig.userData.faceDecalMesh.material.needsUpdate = true;
+}
+
 // --- Frame Evaluation (Timeline + Rigs + Time-of-Day + Practical Events) ---
 function evaluateSceneAt(time) {
   const evalTime = stepped15Fps ? Math.floor(time * 15) / 15 : time;
@@ -2998,6 +3092,8 @@ function evaluateSceneAt(time) {
       if (extras.handIK) applyHandIKForRig(child, extras.handIK);
       const activeLook = extras.lookAt || child.userData.lookAt;
       if (activeLook) applyLookAtForRig(child, activeLook, camera);
+      const activeFw = extras.faceWeights || child.userData.faceWeights;
+      if (activeFw) applyFaceWeightsToRig(child, activeFw);
     }
   });
 
