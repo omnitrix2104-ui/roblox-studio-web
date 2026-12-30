@@ -3445,38 +3445,28 @@ function renderLightsPanel() {
       card.appendChild(empty);
     } else {
       items.slice(0, 24).forEach((p) => {
+        const eff = lightingCtrl.getEffectiveState(p, playTime);
+        const ov = lightingCtrl.lightOverrides.get(p.id) || {};
+        const wrap = document.createElement('div');
+        wrap.className = 'light-row-wrap';
+        wrap.style.borderBottom = '1px solid rgba(255,255,255,0.06)';
+        wrap.style.padding = '3px 0';
         const row = document.createElement('div');
         row.className = 'light-row';
+        row.dataset.practicalId = p.id;
         const nm = document.createElement('span');
         nm.className = 'light-row-name';
         nm.title = p.label;
         nm.textContent = p.label;
 
-        const ov = lightingCtrl.lightOverrides.get(p.id) || { on: null, intensity: 1.2 };
-        const onBtn = mkBtn(ov.on === true ? 'ON' : ov.on === false ? 'OFF' : 'Auto', ov.on !== null, ov.on === true ? 'accent' : '', () => {
+        const onBtn = mkBtn(ov.on === true ? 'ON' : ov.on === false ? 'OFF' : 'Auto', ov.on !== undefined && ov.on !== null, ov.on === true ? 'accent' : '', () => {
           pushUndo();
-          const next = ov.on === null ? true : ov.on === true ? false : null;
+          const curOn = ov.on ?? null;
+          const next = curOn === null ? true : curOn === true ? false : null;
           lightingCtrl.setLightOverride(p.id, { on: next });
           lightingCtrl.applyPracticalStates(playTime);
           renderLightsPanel();
         });
-
-        const range = document.createElement('input');
-        range.type = 'range';
-        range.min = '0';
-        range.max = '4';
-        range.step = '0.1';
-        range.value = String(ov.intensity);
-        range.className = 'mini-range';
-        range.style.width = '56px';
-        range.title = `Intensity: ${ov.intensity.toFixed(1)}`;
-        range.oninput = () => {
-          const val = parseFloat(range.value) || 0;
-          lightingCtrl.setLightOverride(p.id, { intensity: val });
-          lightingCtrl.applyPracticalStates(playTime);
-          range.title = `Intensity: ${val.toFixed(1)}`;
-        };
-        range.onchange = () => pushUndo();
 
         const evOn = mkBtn('ON@', false, '', () => {
           pushUndo();
@@ -3491,8 +3481,70 @@ function renderLightsPanel() {
           renderLightsPanel();
         });
 
-        row.append(nm, onBtn, range, evOn, evOff);
-        card.appendChild(row);
+        row.append(nm, onBtn, evOn, evOff);
+        wrap.appendChild(row);
+
+        // Per-lamp parameter row (Colour, Intensity, Range, Decay, Cone, Cast Shadow)
+        if (!p.isWindow) {
+          const ctrlRow = document.createElement('div');
+          ctrlRow.className = 'light-lamp-controls';
+          ctrlRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:2px 2px 2px 6px;font-size:10px;color:#aeb4be;';
+
+          const colIn = document.createElement('input');
+          colIn.type = 'color';
+          colIn.className = 'lamp-color';
+          colIn.title = 'Colour';
+          colIn.value = /^#[0-9a-f]{6}$/i.test(eff.color) ? eff.color : '#ffcf8a';
+          colIn.style.cssText = 'width:20px;height:18px;padding:0;border:0;background:none;cursor:pointer;';
+          colIn.oninput = () => lightingCtrl.setLightOverride(p.id, { color: colIn.value });
+          colIn.onchange = () => pushUndo();
+
+          const mkNum = (lbl, cls, val, min, max, step, key) => {
+            const lb = document.createElement('label');
+            lb.style.cssText = 'display:inline-flex;align-items:center;gap:2px;';
+            lb.textContent = lbl;
+            const inp = document.createElement('input');
+            inp.type = 'number';
+            inp.className = cls;
+            inp.min = String(min);
+            inp.max = String(max);
+            inp.step = String(step);
+            inp.value = String(val);
+            inp.style.cssText = 'width:38px;padding:1px 2px;font-size:10px;background:#1e222a;color:#eef1f6;border:1px solid #3c4352;border-radius:2px;';
+            inp.oninput = () => lightingCtrl.setLightOverride(p.id, { [key]: parseFloat(inp.value) });
+            inp.onchange = () => {
+              lightingCtrl.setLightOverride(p.id, { [key]: parseFloat(inp.value) });
+              pushUndo();
+            };
+            lb.appendChild(inp);
+            return lb;
+          };
+
+          const shLbl = document.createElement('label');
+          shLbl.style.cssText = 'display:inline-flex;align-items:center;gap:2px;cursor:pointer;';
+          shLbl.title = 'Cast Shadow (capped at 4 casting practicals)';
+          const shChk = document.createElement('input');
+          shChk.type = 'checkbox';
+          shChk.className = 'lamp-cast-shadow';
+          shChk.checked = Boolean(eff.castShadow);
+          shChk.onchange = () => {
+            pushUndo();
+            lightingCtrl.setLightOverride(p.id, { castShadow: shChk.checked });
+            renderLightsPanel();
+          };
+          shLbl.append(shChk, document.createTextNode('Shad'));
+
+          ctrlRow.append(
+            colIn,
+            mkNum('I', 'lamp-intensity', eff.intensity, 0, 4, 0.1, 'intensity'),
+            mkNum('R', 'lamp-range', eff.range, 0, 40, 1, 'range'),
+            mkNum('D', 'lamp-decay', eff.decay, 0, 2, 0.1, 'decay'),
+            mkNum('°', 'lamp-cone', eff.coneAngle, 0, 80, 1, 'coneAngle'),
+            shLbl
+          );
+          wrap.appendChild(ctrlRow);
+        }
+        card.appendChild(wrap);
       });
       if (items.length > 24) {
         const more = document.createElement('div');
@@ -3504,6 +3556,20 @@ function renderLightsPanel() {
 
     container.appendChild(card);
   });
+
+  // Insert shadow budget readout at top of practicals list
+  const budget = document.createElement('div');
+  budget.id = 'practical-shadow-budget';
+  const used = lightingCtrl.castingShadowCount || 0;
+  const req = lightingCtrl.requestedShadowCount || 0;
+  budget.className = 'tl-time';
+  budget.style.cssText = lightingCtrl.shadowBudgetExceeded
+    ? 'color:#f59e0b;font-weight:700;padding:4px 6px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);border-radius:4px;margin-bottom:4px;'
+    : 'color:#aeb4be;padding:2px 4px;margin-bottom:4px;';
+  budget.textContent = lightingCtrl.shadowBudgetExceeded
+    ? `shadows ${used} of 4 (budget reached: ${req} requested, extras disabled)`
+    : `shadows ${used} of 4`;
+  container.prepend(budget);
 }
 
 const triggerDayPreset = () => {

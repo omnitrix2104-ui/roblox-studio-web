@@ -467,6 +467,7 @@ export class LightingController {
       if (!isWindow && !pointLight) {
         pointLight = new THREE.PointLight(new THREE.Color(baseColor), 0, 12, 2);
         pointLight.castShadow = false;
+        pointLight.shadow.mapSize.set(256, 256);
         pointLight.visible = false;
         obj.add(pointLight);
         obj.userData._pointLightRef = pointLight;
@@ -478,6 +479,7 @@ export class LightingController {
         poolLight = new THREE.SpotLight(new THREE.Color(baseColor), 0, 26, Math.PI * 0.34, 0.55, 1.0);
         poolLight.position.set(0, -0.25, 0);
         poolLight.castShadow = false;
+        poolLight.shadow.mapSize.set(512, 512);
         poolLight.visible = false;
         const target = new THREE.Object3D();
         target.position.set(0, -14, 0);
@@ -524,7 +526,6 @@ export class LightingController {
     }
 
     if (time !== null && this.events.length > 0) {
-      // Find latest event at or before `time` affecting this group or specific light
       const sorted = [...this.events].sort((a, b) => a.time - b.time);
       for (const ev of sorted) {
         if (ev.time <= time + 0.001) {
@@ -537,19 +538,31 @@ export class LightingController {
       }
     }
 
-    const intensity = perLight?.intensity !== undefined ? perLight.intensity : 1.2;
-    return { on: state, intensity };
+    const isNight = this.mode === 'night' || this._currentSunElevDeg < 2;
+    const color = perLight?.color || practical.baseColor || '#FFCF8A';
+    const intensity = perLight?.intensity !== undefined ? Math.max(0, Math.min(4, Number(perLight.intensity))) : 1.2;
+    const range = perLight?.range !== undefined ? Math.max(0, Math.min(40, Number(perLight.range))) : 18;
+    const decay = perLight?.decay !== undefined ? Math.max(0, Math.min(2, Number(perLight.decay))) : 2;
+    const coneAngle = perLight?.coneAngle !== undefined ? Math.max(0, Math.min(80, Number(perLight.coneAngle))) : 45;
+    const castShadow = perLight?.castShadow !== undefined ? Boolean(perLight.castShadow) : Boolean(isNight);
+    return { on: state, color, intensity, range, decay, coneAngle, castShadow };
   }
 
   applyPracticalStates(time = null) {
     if (time !== null) this._lastEvalTime = time;
+    const maxShadowLights = 4;
+    let castingUsed = 0;
+    let castingRequested = 0;
+    const ss = this.shadowSettings || { softness: 0.5, bias: -0.0005, normalBias: 0.02 };
+    const shadowRadius = 0.2 + (ss.softness ?? 0.5) * 6.0;
+
     for (const p of this.practicals) {
-      const { on, intensity } = this.getEffectiveState(p, time);
+      const { on, color, intensity, range, decay, coneAngle, castShadow } = this.getEffectiveState(p, time);
       const mat = p.mesh.material;
       if (!mat) continue;
 
       if (on) {
-        const col = new THREE.Color(p.baseColor);
+        const col = new THREE.Color(color);
         if (p.isWindow) {
           const winColor = new THREE.Color(1.0, 0.86, 0.56);
           mat.color.copy(winColor);
@@ -565,17 +578,43 @@ export class LightingController {
         }
         mat.needsUpdate = true;
 
+        let grantShadow = false;
+        if (!p.isWindow && intensity > 0.01 && castShadow && (p.pointLight || p.poolLight)) {
+          castingRequested++;
+          if (castingUsed < maxShadowLights) {
+            grantShadow = true;
+            castingUsed++;
+          }
+        }
+
         if (p.pointLight) {
           p.pointLight.color.copy(col);
           p.pointLight.intensity = intensity;
-          p.pointLight.distance = 12;
-          p.pointLight.decay = 2;
+          p.pointLight.distance = range;
+          p.pointLight.decay = decay;
           p.pointLight.visible = intensity > 0.01;
+          // Use spot pool shadow when present (far cheaper/sharper), else pointLight shadow
+          const usePointShadow = grantShadow && !p.poolLight;
+          p.pointLight.castShadow = usePointShadow;
+          if (usePointShadow && p.pointLight.shadow) {
+            p.pointLight.shadow.radius = shadowRadius;
+            p.pointLight.shadow.bias = ss.bias ?? -0.0005;
+            p.pointLight.shadow.normalBias = ss.normalBias ?? 0.02;
+          }
         }
         if (p.poolLight) {
           p.poolLight.color.copy(col);
           p.poolLight.intensity = intensity * 32.0; // measured 90-140/255 pool in exported MP4
+          p.poolLight.distance = Math.max(range, 20);
+          p.poolLight.decay = Math.min(2, Math.max(0, decay * 0.5));
+          p.poolLight.angle = THREE.MathUtils.degToRad(Math.max(5, Math.min(80, coneAngle)));
           p.poolLight.visible = intensity > 0.01;
+          p.poolLight.castShadow = grantShadow;
+          if (grantShadow && p.poolLight.shadow) {
+            p.poolLight.shadow.radius = shadowRadius;
+            p.poolLight.shadow.bias = ss.bias ?? -0.0005;
+            p.poolLight.shadow.normalBias = ss.normalBias ?? 0.02;
+          }
         }
       } else {
         // Off state: fixture mesh STAYS visible! Glass reads flat pale grey, roughness 0.4, emissive 0, lights 0
@@ -596,13 +635,18 @@ export class LightingController {
         if (p.pointLight) {
           p.pointLight.intensity = 0;
           p.pointLight.visible = false;
+          p.pointLight.castShadow = false;
         }
         if (p.poolLight) {
           p.poolLight.intensity = 0;
           p.poolLight.visible = false;
+          p.poolLight.castShadow = false;
         }
       }
     }
+    this.castingShadowCount = castingUsed;
+    this.requestedShadowCount = castingRequested;
+    this.shadowBudgetExceeded = castingRequested > maxShadowLights;
   }
 
   setGroupOverride(group, state) {
@@ -612,9 +656,14 @@ export class LightingController {
   }
 
   setLightOverride(id, patch = {}) {
-    const cur = this.lightOverrides.get(id) || { on: null, intensity: 1.2 };
+    const cur = this.lightOverrides.get(id) || {};
     if (patch.on !== undefined) cur.on = patch.on;
+    if (patch.color !== undefined) cur.color = String(patch.color);
     if (patch.intensity !== undefined) cur.intensity = Math.max(0, Math.min(4, Number(patch.intensity) || 0));
+    if (patch.range !== undefined) cur.range = Math.max(0, Math.min(40, Number(patch.range) || 0));
+    if (patch.decay !== undefined) cur.decay = Math.max(0, Math.min(2, Number(patch.decay) || 0));
+    if (patch.coneAngle !== undefined) cur.coneAngle = Math.max(0, Math.min(80, Number(patch.coneAngle) || 0));
+    if (patch.castShadow !== undefined) cur.castShadow = Boolean(patch.castShadow);
     this.lightOverrides.set(id, cur);
     this.applyPracticalStates(this._lastEvalTime ?? null);
   }
