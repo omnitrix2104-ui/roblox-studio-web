@@ -217,6 +217,7 @@ let aoSettings = {
 let envSettings = {
   intensity: 1.0
 };
+let mouthTrack = []; // Item 35: Array<{ time: number, shape: 'closed'|'small'|'wide'|'round'|'teeth'|'oh' }>
 const _pmremGen = new THREE.PMREMGenerator(renderer);
 _pmremGen.compileEquirectangularShader();
 let _envRT = null;
@@ -924,6 +925,7 @@ function captureSnapshot() {
     shots: shotMgr.serialize(),
     audio: audioMgr.serialize(),
     captions: captionMgr.serialize(),
+    mouthTrack: mouthTrack.map((m) => ({ time: m.time, shape: m.shape })),
     camera: {
       position: camera.position.toArray(),
       target: orbit.target.toArray(),
@@ -990,6 +992,10 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
     namedPoses = structuredClone(DEFAULT_NAMED_POSES);
   }
   captionMgr.deserialize(data.captions);
+  mouthTrack = Array.isArray(data.mouthTrack)
+    ? data.mouthTrack.map((m) => ({ time: Number(m.time) || 0, shape: String(m.shape || 'closed') }))
+    : [];
+  renderMouthTrackLane();
 
   if (decodeAudio) {
     await audioMgr.deserialize(data.audio);
@@ -3699,6 +3705,30 @@ function renderAudioPanel() {
         card.appendChild(mkNum('In ', clip.trimStart, (v) => audioMgr.updateClip(clip.id, { trimStart: v }), 'Trim start offset into clip (s)'));
         card.appendChild(mkNum('Out ', clip.trimEnd, (v) => audioMgr.updateClip(clip.id, { trimEnd: v }), 'Trim end point in clip (s)'));
 
+        if (track === 'voice') {
+          const genBtn = document.createElement('button');
+          genBtn.className = 'tl-btn mini accent btn-gen-mouth';
+          genBtn.textContent = 'Generate Mouth';
+          genBtn.title = 'Build 30 fps lip-sync mouthTrack from voice waveform (min hold 0.1s, peaks > -30 dBFS)';
+          genBtn.onclick = () => {
+            pushUndo();
+            mouthTrack = generateMouthTrackFromClip(clip);
+            renderMouthTrackLane();
+            markDirty();
+          };
+          const clrMouthBtn = document.createElement('button');
+          clrMouthBtn.className = 'tl-btn mini btn-clear-mouth';
+          clrMouthBtn.textContent = 'Clear';
+          clrMouthBtn.title = 'Clear mouth lip-sync track';
+          clrMouthBtn.onclick = () => {
+            pushUndo();
+            mouthTrack = [];
+            renderMouthTrackLane();
+            markDirty();
+          };
+          card.append(genBtn, clrMouthBtn);
+        }
+
         const delBtn = document.createElement('button');
         delBtn.className = 'tl-btn mini danger';
         delBtn.textContent = '✕';
@@ -3718,6 +3748,79 @@ function renderAudioPanel() {
     container.appendChild(lane);
   });
 }
+
+function generateMouthTrackFromClip(clip) {
+  const buf = clip ? audioMgr.buffers.get(clip.id) : null;
+  if (!buf) return [];
+  const sr = buf.sampleRate || 48000;
+  const ch = buf.getChannelData(0);
+  const fps = 30;
+  const winSamples = Math.max(1, Math.floor(sr / fps));
+  const startOff = Math.max(0, Number(clip.startTime || 0) + Number(clip.offset || 0));
+  const trimIn = Math.max(0, Number(clip.trimStart || 0));
+  const trimOut = Math.min(buf.duration, Number(clip.trimEnd || buf.duration));
+  const sIdx = Math.floor(trimIn * sr);
+  const eIdx = Math.min(ch.length, Math.floor(trimOut * sr));
+  const minHoldFrames = 3; // 0.1 s at 30 fps
+  const shapes = ['small', 'wide', 'round', 'teeth', 'oh'];
+  const out = [];
+  let curShape = 'closed';
+  let holdCount = minHoldFrames;
+
+  for (let i = sIdx, frame = 0; i < eIdx; i += winSamples, frame++) {
+    const end = Math.min(eIdx, i + winSamples);
+    let sumSq = 0;
+    let zcr = 0;
+    for (let j = i; j < end; j++) {
+      const s = ch[j];
+      sumSq += s * s;
+      if (j > i && (s >= 0) !== (ch[j - 1] >= 0)) zcr++;
+    }
+    const n = Math.max(1, end - i);
+    const rms = Math.sqrt(sumSq / n);
+    const dbfs = 20 * Math.log10(Math.max(1e-6, rms));
+    let desired = 'closed';
+    if (dbfs > -30) {
+      const zRate = zcr / n;
+      if (dbfs > -10) desired = 'wide';
+      else if (zRate > 0.16) desired = 'teeth';
+      else if (dbfs > -16) desired = 'oh';
+      else if (zRate > 0.08) desired = 'round';
+      else desired = shapes[frame % shapes.length];
+    }
+    holdCount++;
+    if (desired !== curShape && holdCount >= minHoldFrames) {
+      curShape = desired;
+      holdCount = 0;
+      out.push({ time: Number((startOff + frame / fps).toFixed(3)), shape: curShape });
+    }
+  }
+  return out;
+}
+
+function renderMouthTrackLane() {
+  const lane = document.getElementById('mouth-track-lane');
+  if (!lane) return;
+  lane.innerHTML = '';
+  const lbl = document.createElement('span');
+  lbl.style.cssText = 'font-weight:700;color:#93c5fd;margin-right:4px;';
+  lbl.textContent = `Mouth (${mouthTrack.length})`;
+  lane.appendChild(lbl);
+  if (mouthTrack.length === 0) {
+    const empty = document.createElement('span');
+    empty.textContent = 'No lip-sync keys — click "Generate Mouth" on a Voice clip.';
+    lane.appendChild(empty);
+    return;
+  }
+  const palette = { closed: '#334155', small: '#0284c7', wide: '#f59e0b', round: '#8b5cf6', teeth: '#10b981', oh: '#ef4444' };
+  mouthTrack.slice(0, 64).forEach((m) => {
+    const chip = document.createElement('span');
+    chip.style.cssText = `padding:1px 4px;border-radius:3px;font-size:9px;color:#fff;background:${palette[m.shape] || '#475569'};`;
+    chip.textContent = `${m.shape}@${m.time.toFixed(2)}s`;
+    lane.appendChild(chip);
+  });
+}
+renderMouthTrackLane();
 
 // --- Single-Word Captions UI ---
 const capWordInp = document.getElementById('cap-word-input');
