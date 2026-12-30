@@ -1423,7 +1423,14 @@ function renderProperties() {
         const targetRef = JSON.parse(attachSel.value);
         const targetObj = resolveObjectByRef(targetRef);
         if (targetObj && !isDescendantOf(targetObj, obj)) {
+          const savedQuat = obj.quaternion.clone();
+          const savedScale = obj.scale.clone();
           targetObj.attach(obj);
+          if (obj.userData?.isHandheldProp && (targetRef.limbName === 'LeftArm' || targetRef.limbName === 'RightArm')) {
+            obj.position.set(0, -1.65, 0);
+            obj.quaternion.copy(savedQuat);
+            obj.scale.copy(savedScale);
+          }
           obj.userData.isAttachedProp = true;
         }
       }

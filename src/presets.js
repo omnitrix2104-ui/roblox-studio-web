@@ -699,5 +699,17 @@ export function spawnPresetKit(presetName, basePos = [0, 0, 0]) {
     return g;
   }
 
+  // --- Item 29: Handheld Props (all Plastic, snap to hand attach point (0, -1.65, 0) in arm pivot) ---
+  const mkHandheld = (name, size, color) => {
+    const p = createRobloxPart('Block', { name: `${name}_${kitCounter++}`, size, color, material: 'Plastic', position: [bx, by + size[1] / 2, bz] });
+    p.userData.isHandheldProp = true;
+    return p;
+  };
+  if (presetName === 'prop-phone') return mkHandheld('Phone', [0.9, 1.7, 0.15], '#1A1A1F');
+  if (presetName === 'prop-backpack') return mkHandheld('Backpack', [1.4, 1.8, 0.8], '#4C6B8A');
+  if (presetName === 'prop-burger') return mkHandheld('Burger', [1.0, 0.7, 1.0], '#B07A3C');
+  if (presetName === 'prop-drink') return mkHandheld('Drink', [0.6, 1.4, 0.6], '#D9D3C3');
+  if (presetName === 'prop-cash') return mkHandheld('Cash', [1.2, 0.05, 0.6], '#4B974B');
+
   return createRobloxPart('Block', { position: [bx, by + 0.5, bz] });
 }
