@@ -150,7 +150,8 @@ export function createRobloxPart(shape = 'Block', options = {}) {
     materialType,
     transparency,
     anchored: options.anchored ?? true,
-    studSize: [...size]
+    studSize: [...size],
+    pivot: Array.isArray(options.pivot) ? [...options.pivot] : [0, 0, 0]
   };
 
   if (options.position) {
@@ -162,11 +163,14 @@ export function createRobloxPart(shape = 'Block', options = {}) {
   return mesh;
 }
 
-export function createTextBubble(text = 'Subscribe!', position = [0, 6.5, 0]) {
+export function createTextBubble(text = 'Subscribe!', position = [0, 6.5, 0], options = {}) {
   const tex = createTextBubbleTexture(text);
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(4.5, 1.4, 1);
+  const textHeightStuds = Number(options.textHeightStuds ?? 0.35);
+  const heightScale = (textHeightStuds / 0.35) * 1.4;
+  const widthScale = (textHeightStuds / 0.35) * 4.5;
+  sprite.scale.set(widthScale, heightScale, 1);
   sprite.position.set(position[0], position[1], position[2]);
   sprite.name = `TextBubble_${partCounter++}`;
   sprite.userData = {
@@ -174,6 +178,9 @@ export function createTextBubble(text = 'Subscribe!', position = [0, 6.5, 0]) {
     className: 'BillboardGui',
     shape: 'TextBubble',
     bubbleText: text,
+    textHeightStuds,
+    constantScreenSize: Boolean(options.constantScreenSize ?? false),
+    baseBubbleSize: [widthScale, heightScale],
     brickColor: '#FFFFFF',
     materialType: 'SmoothPlastic',
     transparency: 0

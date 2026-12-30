@@ -436,6 +436,9 @@ html, body, #app {
 .scene-modal-title { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
 .scene-modal-desc { font-size: 12px; color: #b7beca; margin-bottom: 14px; line-height: 1.4; }
 .scene-modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.shot-thumb { width: 36px; height: 64px; object-fit: cover; border-radius: 3px; border: 1px solid #3c424f; background: #101216; flex-shrink: 0; }
+.shot-meta-badge { font-size: 10px; color: #9aa4b4; font-family: monospace; white-space: nowrap; }
+.shot-camkeys-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; width: 100%; }
 
 /* Fixed-Style Single-Word Caption Preview (2/3 down the frame) */
 .caption-preview-layer {
@@ -489,7 +492,7 @@ html, body, #app {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
+  background: transparent;
   z-index: 3;
 }
 .shorts-overlay.hidden { display: none; }
@@ -499,7 +502,7 @@ html, body, #app {
   max-width: 100%;
   aspect-ratio: 9 / 16;
   border: 2px solid #a78bfa;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+  box-shadow: none;
   position: relative;
   display: flex;
   flex-direction: column;

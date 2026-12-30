@@ -148,9 +148,42 @@ export function spawnPresetKit(presetName, basePos = [0, 0, 0]) {
     g.add(createRobloxPart('Block', { name: 'FrameL', size: [0.35, 5.7, 0.5], color: '#5E5349', material: 'SmoothPlastic', position: [-1.675, 2.85, 0] }));
     g.add(createRobloxPart('Block', { name: 'FrameR', size: [0.35, 5.7, 0.5], color: '#5E5349', material: 'SmoothPlastic', position: [1.675, 2.85, 0] }));
     g.add(createRobloxPart('Block', { name: 'FrameTop', size: [3.7, 0.35, 0.5], color: '#5E5349', material: 'SmoothPlastic', position: [0, 5.675, 0] }));
-    const panel = createRobloxPart('Block', { name: 'DoorPanel', size: [3.0, 5.5, 0.3], color: '#8A5C3B', material: 'SmoothPlastic', position: [0, 2.75, 0] });
-    const handle = createRobloxPart('Block', { name: 'Handle', size: [0.35, 0.16, 0.45], color: '#D4A857', material: 'Metal', position: [1.05, 2.6, 0.25] });
-    g.add(panel, handle);
+    // Left-hinged slab (pivot at x=-1.5 in world studs) with Handle parented inside so it swings with the door!
+    const panel = createRobloxPart('Block', {
+      name: 'DoorPanel',
+      size: [3.0, 5.5, 0.3],
+      color: '#8A5C3B',
+      material: 'SmoothPlastic',
+      position: [0, 2.75, 0],
+      pivot: [-1.5, 0, 0]
+    });
+    panel.userData.hingeRangeDeg = [0, 90];
+    // Handle uses inverse local scale of DoorPanel (3, 5.5, 0.3) so its world size stays exact 0.35 x 0.16 x 0.45 at (1.05, 2.6, 0.25)
+    const handle = createRobloxPart('Block', {
+      name: 'Handle',
+      size: [0.35 / 3.0, 0.16 / 5.5, 0.45 / 0.3],
+      color: '#D4A857',
+      material: 'Metal',
+      position: [1.05 / 3.0, -0.15 / 5.5, 0.25 / 0.3]
+    });
+    panel.add(handle);
+    g.add(panel);
+    return g;
+  }
+
+  if (presetName === 'prop-door-handle') {
+    const g = mkGroup('DoorHandle');
+    g.add(createRobloxPart('Block', { name: 'Plate', size: [0.5, 0.5, 0.15], color: '#787570', material: 'Metal', position: [0, 0.25, 0] }));
+    const lever = createRobloxPart('Block', {
+      name: 'Lever',
+      size: [0.5, 0.15, 0.15],
+      color: '#D4A857',
+      material: 'Metal',
+      position: [0.18, 0.25, 0.15],
+      pivot: [-0.25, 0, 0]
+    });
+    lever.userData.hingeRangeDeg = [0, 45];
+    g.add(lever);
     return g;
   }
 
@@ -264,9 +297,178 @@ export function spawnPresetKit(presetName, basePos = [0, 0, 0]) {
   if (presetName === 'prop-bed') {
     const g = mkGroup('Bed');
     g.add(createRobloxPart('Block', { name: 'Frame', size: [3.2, 0.8, 6.8], color: '#6E553F', material: 'SmoothPlastic', position: [0, 0.4, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Headboard', size: [3.2, 2.5, 0.3], color: '#5E4835', material: 'SmoothPlastic', position: [0, 1.25, -3.55] }));
+    g.add(createRobloxPart('Block', { name: 'Footboard', size: [3.2, 1.0, 0.3], color: '#5E4835', material: 'SmoothPlastic', position: [0, 0.5, 3.55] }));
     g.add(createRobloxPart('Block', { name: 'Mattress', size: [3.0, 0.7, 6.5], color: '#E8E6E0', material: 'SmoothPlastic', position: [0, 1.15, 0] }));
     g.add(createRobloxPart('Block', { name: 'Pillow', size: [2.4, 0.45, 1.3], color: '#D4D2CC', material: 'SmoothPlastic', position: [0, 1.72, -2.3] }));
     g.add(createRobloxPart('Block', { name: 'Blanket', size: [3.08, 0.25, 4.4], color: '#4674B8', material: 'SmoothPlastic', position: [0, 1.62, 1.0] }));
+    return g;
+  }
+
+  if (presetName === 'prop-pillow') {
+    const g = mkGroup('Pillow');
+    g.add(createRobloxPart('Block', { name: 'Body', size: [2.4, 0.45, 1.3], color: '#E8E6E0', material: 'SmoothPlastic', position: [0, 0.225, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Seam', size: [2.46, 0.15, 1.36], color: '#C9C6BE', material: 'SmoothPlastic', position: [0, 0.225, 0] }));
+    return g;
+  }
+
+  if (presetName === 'prop-blanket') {
+    const g = mkGroup('Blanket');
+    g.add(createRobloxPart('Block', { name: 'Top', size: [3.08, 0.25, 4.4], color: '#4674B8', material: 'SmoothPlastic', position: [0, 0.25, 0] }));
+    g.add(createRobloxPart('Block', { name: 'FootDrop', size: [3.6, 0.5, 0.3], color: '#3E65A1', material: 'SmoothPlastic', position: [0, 0.12, 2.25] }));
+    return g;
+  }
+
+  if (presetName === 'prop-school-desk') {
+    const g = mkGroup('SchoolDesk');
+    // 6 parts: Top 2x0.25x2, BookBox 1.8x0.8x1.6 with clear open gap under Top, 4 Legs
+    g.add(createRobloxPart('Block', { name: 'Top', size: [2.0, 0.25, 2.0], color: '#B08960', material: 'SmoothPlastic', position: [0, 2.375, 0] }));
+    g.add(createRobloxPart('Block', { name: 'BookBox', size: [1.8, 0.8, 1.6], color: '#7D6F63', material: 'SmoothPlastic', position: [0, 1.55, 0] }));
+    [[-0.86, -0.86], [0.86, -0.86], [-0.86, 0.86], [0.86, 0.86]].forEach(([lx, lz], i) => {
+      g.add(createRobloxPart('Block', { name: `Leg_${i + 1}`, size: [0.16, 2.25, 0.16], color: '#4A4D52', material: 'Metal', position: [lx, 1.125, lz] }));
+    });
+    return g;
+  }
+
+  if (presetName === 'prop-locker-bank') {
+    const g = mkGroup('LockerBank');
+    // 8 parts: Carcass (top, bottom, 2 sides, back) + 3 left-hinged doors 1.05x5.5x0.15 with 0.05 gaps
+    g.add(createRobloxPart('Block', { name: 'Top', size: [3.5, 0.25, 1.5], color: '#5F7182', material: 'Metal', position: [0, 6.375, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Bottom', size: [3.5, 0.75, 1.5], color: '#4D5C6B', material: 'Metal', position: [0, 0.375, 0] }));
+    g.add(createRobloxPart('Block', { name: 'SideL', size: [0.125, 5.5, 1.5], color: '#5F7182', material: 'Metal', position: [-1.6875, 3.5, 0] }));
+    g.add(createRobloxPart('Block', { name: 'SideR', size: [0.125, 5.5, 1.5], color: '#5F7182', material: 'Metal', position: [1.6875, 3.5, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Back', size: [3.5, 5.5, 0.15], color: '#4D5C6B', material: 'Metal', position: [0, 3.5, -0.675] }));
+
+    const makeLockerDoorTex = (num) => {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#6C8094'; ctx.fillRect(0, 0, 128, 512);
+      // High vent slots
+      ctx.fillStyle = '#2B333C';
+      for (let i = 0; i < 4; i++) ctx.fillRect(22, 40 + i * 20, 84, 9);
+      // Locker number badge
+      ctx.fillStyle = '#E8E6E0'; ctx.fillRect(42, 140, 44, 28);
+      ctx.fillStyle = '#181A1F'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(num), 64, 155);
+      // Handle graphic on right side (same side on all 3 doors)
+      ctx.fillStyle = '#2B333C'; ctx.fillRect(98, 250, 14, 48);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+
+    [-1.10, 0, 1.10].forEach((dx, idx) => {
+      const door = createRobloxPart('Block', {
+        name: `LockerDoor_${idx + 1}`,
+        size: [1.05, 5.5, 0.15],
+        color: '#6C8094',
+        material: 'Metal',
+        position: [dx, 3.5, 0.675],
+        pivot: [-0.525, 0, 0]
+      });
+      door.userData.hingeRangeDeg = [0, 90];
+      const tex = makeLockerDoorTex(101 + idx);
+      const sideMat = new THREE.MeshStandardMaterial({ color: '#5F7182', roughness: 0.35, metalness: 0.85 });
+      const frontMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35, metalness: 0.65 });
+      door.material = [sideMat, sideMat, sideMat, sideMat, frontMat, sideMat];
+      g.add(door);
+    });
+    return g;
+  }
+
+  if (presetName === 'prop-dresser') {
+    const g = mkGroup('Dresser');
+    // 7 parts: Top, 2 sides, back, 3 drawer boxes 3.6x0.8x1.8 (0.1 gaps, slide out 1.5 studs)
+    g.add(createRobloxPart('Block', { name: 'Top', size: [4.0, 0.25, 2.0], color: '#8A6B4F', material: 'SmoothPlastic', position: [0, 2.875, 0] }));
+    g.add(createRobloxPart('Block', { name: 'SideL', size: [0.2, 2.75, 1.9], color: '#785D45', material: 'SmoothPlastic', position: [-1.9, 1.375, -0.05] }));
+    g.add(createRobloxPart('Block', { name: 'SideR', size: [0.2, 2.75, 1.9], color: '#785D45', material: 'SmoothPlastic', position: [1.9, 1.375, -0.05] }));
+    g.add(createRobloxPart('Block', { name: 'Back', size: [4.0, 2.75, 0.15], color: '#6E553F', material: 'SmoothPlastic', position: [0, 1.375, -0.925] }));
+
+    const mkHandleFace = () => {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 64;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#9C7B5C'; ctx.fillRect(0, 0, 256, 64);
+      ctx.fillStyle = '#383A40'; ctx.fillRect(102, 24, 52, 16);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    const faceTex = mkHandleFace();
+    [0.5, 1.4, 2.3].forEach((dy, idx) => {
+      const drw = createRobloxPart('Block', {
+        name: `Drawer_${idx + 1}`,
+        size: [3.6, 0.8, 1.8],
+        color: '#9C7B5C',
+        material: 'SmoothPlastic',
+        position: [0, dy, 0.02]
+      });
+      drw.userData.slideRangeZ = [0, 1.5];
+      const sideMat = new THREE.MeshStandardMaterial({ color: '#785D45', roughness: 0.28, metalness: 0.0 });
+      const frontMat = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.28, metalness: 0.0 });
+      drw.material = [sideMat, sideMat, sideMat, sideMat, frontMat, sideMat];
+      g.add(drw);
+    });
+    return g;
+  }
+
+  if (presetName === 'prop-fridge') {
+    const g = mkGroup('Fridge');
+    // 5 parts: Body, FreezerDoor (y=4.5..6.5), MainDoor (y=0..4.5), 2 vertical handles — split at 4.5, both left-hinged, open 100°
+    g.add(createRobloxPart('Block', { name: 'Body', size: [2.5, 6.5, 2.25], color: '#DDE1E6', material: 'SmoothPlastic', position: [0, 3.25, -0.125] }));
+    const freezer = createRobloxPart('Block', {
+      name: 'FreezerDoor',
+      size: [2.5, 1.95, 0.25],
+      color: '#E8ECEF',
+      material: 'SmoothPlastic',
+      position: [0, 5.525, 1.125],
+      pivot: [-1.25, 0, 0]
+    });
+    freezer.userData.hingeRangeDeg = [0, 100];
+    const hFreezer = createRobloxPart('Block', {
+      name: 'FreezerHandle',
+      size: [0.16 / 2.5, 1.0 / 1.95, 0.24 / 0.25],
+      color: '#636870',
+      material: 'Metal',
+      position: [1.02 / 2.5, -0.25 / 1.95, 0.24 / 0.25]
+    });
+    freezer.add(hFreezer);
+
+    const mainDoor = createRobloxPart('Block', {
+      name: 'MainDoor',
+      size: [2.5, 4.45, 0.25],
+      color: '#E8ECEF',
+      material: 'SmoothPlastic',
+      position: [0, 2.225, 1.125],
+      pivot: [-1.25, 0, 0]
+    });
+    mainDoor.userData.hingeRangeDeg = [0, 100];
+    const hMain = createRobloxPart('Block', {
+      name: 'MainHandle',
+      size: [0.16 / 2.5, 1.6 / 4.45, 0.24 / 0.25],
+      color: '#636870',
+      material: 'Metal',
+      position: [1.02 / 2.5, 1.15 / 4.45, 0.24 / 0.25]
+    });
+    mainDoor.add(hMain);
+
+    g.add(freezer, mainDoor);
+    return g;
+  }
+
+  if (presetName === 'prop-shelf') {
+    const g = mkGroup('Shelf');
+    // 7 core parts: 2 sides, back, 4 shelves (1.2 clear under each shelf) + items on 2 shelves
+    g.add(createRobloxPart('Block', { name: 'SideL', size: [0.2, 6.0, 1.0], color: '#785D45', material: 'SmoothPlastic', position: [-1.4, 3.0, 0] }));
+    g.add(createRobloxPart('Block', { name: 'SideR', size: [0.2, 6.0, 1.0], color: '#785D45', material: 'SmoothPlastic', position: [1.4, 3.0, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Back', size: [3.0, 6.0, 0.12], color: '#634D39', material: 'SmoothPlastic', position: [0, 3.0, -0.44] }));
+    [0.1, 1.5, 2.9, 4.3].forEach((sy, idx) => {
+      g.add(createRobloxPart('Block', { name: `Shelf_${idx + 1}`, size: [2.6, 0.2, 0.96], color: '#8A6B4F', material: 'SmoothPlastic', position: [0, sy, 0] }));
+    });
+    // Items sitting on 2 shelves so it reads as a loaded shelf, not a ladder
+    g.add(createRobloxPart('Block', { name: 'ShelfBox_1', size: [0.9, 0.7, 0.7], color: '#4674B8', material: 'SmoothPlastic', position: [-0.6, 1.95, 0.05] }));
+    g.add(createRobloxPart('Block', { name: 'ShelfBooks_1', size: [0.7, 0.85, 0.75], color: '#B54A42', material: 'SmoothPlastic', position: [0.7, 3.425, 0.05] }));
     return g;
   }
 

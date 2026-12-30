@@ -28,8 +28,78 @@ export const HAIR_COLORS = [
   { name: 'Blue', hex: '#2F5E9E' }
 ];
 
+// Named animation clip specs (length in seconds + stride in studs)
+export const RIG_CLIPS = {
+  idle:    { length: 2.0, strideStuds: 0.0 },
+  walk:    { length: 0.8, strideStuds: 3.5 },
+  run:     { length: 0.5, strideStuds: 6.0 },
+  hold:    { length: 1.0, strideStuds: 0.0 },
+  jump:    { length: 0.78, strideStuds: 0.0 },
+  wave:    { length: 1.0, strideStuds: 0.0 },
+  dance:   { length: 0.78, strideStuds: 0.0 },
+  ragdoll: { length: 1.0, strideStuds: 0.0 }
+};
+
+function eulerDegToQuatArr(x, y, z) {
+  const q = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(THREE.MathUtils.degToRad(x), THREE.MathUtils.degToRad(y), THREE.MathUtils.degToRad(z))
+  );
+  return q.toArray();
+}
+
+// Built-in reusable named poses (6 limb quaternions + torsoY + headY)
+export const DEFAULT_NAMED_POSES = {
+  sit: {
+    jointRotations: {
+      Head: eulerDegToQuatArr(0, 0, 0),
+      Torso: eulerDegToQuatArr(0, 0, 0),
+      LeftArm: eulerDegToQuatArr(-20, 0, -5),
+      RightArm: eulerDegToQuatArr(-20, 0, 5),
+      LeftLeg: eulerDegToQuatArr(-90, 0, 0),
+      RightLeg: eulerDegToQuatArr(-90, 0, 0)
+    },
+    torsoY: 2.1,
+    headY: 1.0
+  },
+  grip: {
+    jointRotations: {
+      Head: eulerDegToQuatArr(4, 0, 0),
+      Torso: eulerDegToQuatArr(0, 0, 0),
+      LeftArm: eulerDegToQuatArr(-15, 0, 0),
+      RightArm: eulerDegToQuatArr(-88, 0, 0),
+      LeftLeg: eulerDegToQuatArr(0, 0, 0),
+      RightLeg: eulerDegToQuatArr(0, 0, 0)
+    },
+    torsoY: 3.0,
+    headY: 1.0
+  },
+  wave: {
+    jointRotations: {
+      Head: eulerDegToQuatArr(0, 0, 8),
+      Torso: eulerDegToQuatArr(0, 0, 0),
+      LeftArm: eulerDegToQuatArr(0, 0, -4),
+      RightArm: eulerDegToQuatArr(-15, 0, 148),
+      LeftLeg: eulerDegToQuatArr(0, 0, 0),
+      RightLeg: eulerDegToQuatArr(0, 0, 0)
+    },
+    torsoY: 3.0,
+    headY: 1.0
+  },
+  'look-left': {
+    jointRotations: {
+      Head: eulerDegToQuatArr(0, 48, 0),
+      Torso: eulerDegToQuatArr(0, 10, 0),
+      LeftArm: eulerDegToQuatArr(0, 0, -4),
+      RightArm: eulerDegToQuatArr(0, 0, 4),
+      LeftLeg: eulerDegToQuatArr(0, 0, 0),
+      RightLeg: eulerDegToQuatArr(0, 0, 0)
+    },
+    torsoY: 3.0,
+    headY: 1.0
+  }
+};
+
 // 8 assembled R6 cast presets (head, removable hair, per-limb colors, shirt, pants, face)
-// ZERO peach skin tone on Bacon or any default preset — classic Roblox colors!
 export const RIG_PRESETS = {
   Default: {
     name: 'OrangeTee',
@@ -59,13 +129,13 @@ export const RIG_PRESETS = {
   },
   Bacon: {
     name: 'BaconHair',
-    head: '#F5CD30',     // classic yellow rounded head — NO skin tone!
+    head: '#F5CD30',
     torso: '#2B3544',
     leftArm: '#2B3544',
     rightArm: '#2B3544',
     leftLeg: '#2E4057',
     rightLeg: '#2E4057',
-    hairStyle: 'bacon',  // separate removable hair accessory!
+    hairStyle: 'bacon',
     hairColor: '#694028',
     clothing: 'bacon',
     face: 'smile'
@@ -152,25 +222,12 @@ function createRobloxHeadGeometry() {
   return new THREE.LatheGeometry(pts, 32);
 }
 
-// Front-only curved decal shell with exact 1:1 arc-length UVs (width = 0.606 * 1.15 = 0.697, height = 0.697)
-// Spans ±33° around +Z front: crisp & unstretched at 0° and 45°, cleanly gone at 90° side!
-function createFrontFaceDecalGeometry() {
-  const radius = 0.606;
-  const arcAngle = 1.15; // radians (~66° total)
-  const height = radius * arcAngle; // exact 1:1 square aspect ratio!
-  return new THREE.CylinderGeometry(
-    radius,
-    radius,
-    height,
-    24,
-    1,
-    true,
-    -arcAngle / 2,
-    arcAngle
-  );
+// Flat front-of-head face plane (1.2 x 1.2 studs square, zero wrapping/pinching!)
+function createFlatFaceDecalGeometry() {
+  return new THREE.PlaneGeometry(1.2, 1.2);
 }
 
-// Modular attachable 3D Roblox blocky hair meshes (separate child of Head — add/swap/remove anytime)
+// Modular attachable 3D Roblox blocky hair meshes (separate child of Head pivot at y=+0.6)
 export function createHairMesh(style = 'short', colorHex = '#4A3321') {
   if (!style || style === 'none') return null;
   const g = new THREE.Group();
@@ -264,8 +321,12 @@ function makeLimbMat(colorHex, mapTex = null) {
   });
 }
 
+// Rebuilds the face canvas ONLY when the face actually changes (never in render/playback loop!)
 export function setRigFace(rig, faceType = 'smile') {
   if (!rig?.userData?.isR6Rig) return;
+  if (rig.userData.faceType === faceType && !rig.userData.customFaceDataUrl && rig.userData.faceDecalMesh?.material?.map) {
+    return;
+  }
   rig.userData.faceType = faceType;
   rig.userData.customFaceDataUrl = null;
   const decal = rig.userData.faceDecalMesh;
@@ -282,14 +343,17 @@ export function setRigHair(rig, style = 'none', colorHex = null) {
   const nextStyle = HAIR_STYLES.some((s) => s.id === style) ? style : 'none';
   const nextColor = colorHex || rig.userData.hairColor || '#4A3321';
 
-  // Remove any previous hair accessory cleanly
   const prev = head.children.filter((c) => c.userData?.isHairAccessory || c.name === 'PalHair');
   prev.forEach((p) => head.remove(p));
 
   rig.userData.hairStyle = nextStyle;
   rig.userData.hairColor = nextColor;
   const mesh = createHairMesh(nextStyle, nextColor);
-  if (mesh) head.add(mesh);
+  if (mesh) {
+    // Head is a neck-pivoted Group, so the head mesh centre sits at local y=+0.6
+    mesh.position.set(0, 0.6, 0);
+    head.add(mesh);
+  }
 }
 
 export function setRigLimbColor(rig, limbName, colorHex) {
@@ -301,8 +365,11 @@ export function setRigLimbColor(rig, limbName, colorHex) {
   limb.userData.brickColor = colorHex;
 
   if (limbName === 'Head') {
-    limb.material.color.set(colorHex);
-    limb.material.needsUpdate = true;
+    const headMesh = limb.userData?.headMesh || (limb.isMesh ? limb : null);
+    if (headMesh?.material?.color) {
+      headMesh.material.color.set(colorHex);
+      headMesh.material.needsUpdate = true;
+    }
   } else if (limbName === 'Torso') {
     if (!rig.userData.customShirtDataUrl) {
       limb.material = makeLimbMat(colorHex);
@@ -312,7 +379,7 @@ export function setRigLimbColor(rig, limbName, colorHex) {
     const isLeg = limbName === 'LeftLeg' || limbName === 'RightLeg';
     const hasCustomMap = (isArm && rig.userData.customShirtDataUrl) || (isLeg && rig.userData.customPantsDataUrl);
     if (!hasCustomMap) {
-      const mainMesh = limb.children.find((m) => m.isMesh && !m.userData?.isHairMesh);
+      const mainMesh = limb.children.find((m) => m.isMesh && !m.userData?.isHairMesh && !m.userData?.isHandOverlay);
       if (mainMesh) {
         mainMesh.material = makeLimbMat(colorHex);
       }
@@ -320,7 +387,43 @@ export function setRigLimbColor(rig, limbName, colorHex) {
   }
 }
 
-// Builds an exact-proportion R6 Roblox Character Rig (5.0 studs tall)
+// Capture current full 6-limb pose from a rig (for save/undo/named poses/keyframes)
+export function captureRigPose(rig) {
+  if (!rig?.userData?.isR6Rig || !rig.userData.limbs) return null;
+  const jointRotations = {};
+  Object.entries(rig.userData.limbs).forEach(([name, limb]) => {
+    jointRotations[name] = limb.quaternion.toArray();
+  });
+  return {
+    jointRotations,
+    torsoY: rig.userData.limbs.Torso?.position.y ?? 3.0,
+    headY: rig.userData.limbs.Head?.position.y ?? 1.0
+  };
+}
+
+// Apply a saved pose { jointRotations, torsoY, headY } onto any R6 rig
+export function applyRigPose(rig, pose) {
+  if (!rig?.userData?.isR6Rig || !pose?.jointRotations) return;
+  const limbs = rig.userData.limbs;
+  Object.entries(pose.jointRotations).forEach(([name, qArr]) => {
+    if (limbs[name] && Array.isArray(qArr) && qArr.length === 4) {
+      limbs[name].quaternion.fromArray(qArr);
+    }
+  });
+  if (pose.torsoY !== null && pose.torsoY !== undefined && limbs.Torso) {
+    limbs.Torso.position.y = Number(pose.torsoY);
+  }
+  if (pose.headY !== null && pose.headY !== undefined && limbs.Head) {
+    // Convert legacy world headY (~4.6) to Torso-local neck pivot (1.0) if reading v3 saves
+    const hy = Number(pose.headY);
+    limbs.Head.position.y = hy > 2.5 ? 1.0 : hy;
+  }
+}
+
+// Builds an exact-proportion R6 Roblox Character Rig with a TRUE joint hierarchy parented to Torso:
+// Torso (y=3.0) -> Head (neck pivot local y=+1.0, world 4.0)
+//               -> LeftArm / RightArm (shoulder pivot local (±1.5, +0.85, 0), world y=3.85)
+//               -> LeftLeg / RightLeg (hip pivot local (±0.5, -1.0, 0), world y=2.0)
 export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
   const preset = RIG_PRESETS[presetKey] || RIG_PRESETS.Noob;
   const rig = new THREE.Group();
@@ -349,7 +452,7 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
     faceDecalMesh: null
   };
 
-  // Torso: 2 x 2 x 1 studs (Y = 2 to 4, center at 3)
+  // Torso: 2 x 2 x 1 studs (root joint at Y = 3.0)
   let torsoMat;
   if (preset.clothing === 'bacon') {
     const jacketTex = createBaconTorsoTexture();
@@ -368,19 +471,34 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
   rig.add(torso);
   rig.userData.limbs.Torso = torso;
 
-  // Head: Solid flat-colored rounded cylinder + separate front-only non-stretched FaceDecal mesh!
+  // Head: Neck-pivoted Group parented to Torso at local (0, 1.0, 0) (world neck y=4.0!)
+  const headPivot = new THREE.Group();
+  headPivot.name = 'Head';
+  headPivot.position.set(0, 1.0, 0);
+
   const headMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(preset.head),
     roughness: 0.28,
     metalness: 0.0
   });
-  const head = new THREE.Mesh(createRobloxHeadGeometry(), headMat);
-  head.position.set(0, 4.6, 0);
-  head.name = 'Head';
-  head.castShadow = true;
-  head.receiveShadow = true;
-  head.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: preset.head, materialType: 'SmoothPlastic' };
+  const headMesh = new THREE.Mesh(createRobloxHeadGeometry(), headMat);
+  headMesh.position.set(0, 0.6, 0); // world y=4.6 when standing
+  headMesh.name = 'HeadMesh';
+  headMesh.castShadow = true;
+  headMesh.receiveShadow = true;
+  headMesh.userData = { redirectSelect: headPivot };
+  headPivot.add(headMesh);
 
+  headPivot.userData = {
+    isRobloxLimb: true,
+    parentRig: rig,
+    className: 'Part',
+    brickColor: preset.head,
+    materialType: 'SmoothPlastic',
+    headMesh
+  };
+
+  // Flat 1.2 x 1.2 face plane squarely on the front (+Z) of the head!
   const faceDecalMat = new THREE.MeshStandardMaterial({
     map: createFaceDecalTexture(preset.face || 'smile'),
     transparent: true,
@@ -392,24 +510,25 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
     metalness: 0.0,
     side: THREE.FrontSide
   });
-  const faceDecal = new THREE.Mesh(createFrontFaceDecalGeometry(), faceDecalMat);
+  const faceDecal = new THREE.Mesh(createFlatFaceDecalGeometry(), faceDecalMat);
   faceDecal.name = 'FaceDecal';
-  faceDecal.userData = { redirectSelect: head, isFaceDecal: true };
-  head.add(faceDecal);
+  faceDecal.position.set(0, 0.6, 0.606);
+  faceDecal.userData = { redirectSelect: headPivot, isFaceDecal: true };
+  headPivot.add(faceDecal);
   rig.userData.faceDecalMesh = faceDecal;
 
-  rig.add(head);
-  rig.userData.limbs.Head = head;
+  torso.add(headPivot);
+  rig.userData.limbs.Head = headPivot;
 
   // Attachable removable hair accessory
   if (preset.hairStyle && preset.hairStyle !== 'none') {
     setRigHair(rig, preset.hairStyle, preset.hairColor);
   }
 
-  // Arms: 1 x 2 x 1 studs, pivoted at shoulder (Y = 3.85)
+  // Arms: parented to Torso at shoulder pivots (±1.5, +0.85, 0) -> world y=3.85
   const makeArmPivot = (name, x, color) => {
     const pivot = new THREE.Group();
-    pivot.position.set(x, 3.85, 0);
+    pivot.position.set(x, 0.85, 0);
     pivot.name = name;
     pivot.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: color, materialType: 'SmoothPlastic' };
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), makeLimbMat(color));
@@ -424,17 +543,17 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
       hand.userData = { redirectSelect: pivot, isHandOverlay: true };
       pivot.add(hand);
     }
-    rig.add(pivot);
+    torso.add(pivot);
     rig.userData.limbs[name] = pivot;
   };
   makeArmPivot('LeftArm', -1.5, preset.leftArm);
   makeArmPivot('RightArm', 1.5, preset.rightArm);
 
-  // Legs: 1 x 2 x 1 studs, pivoted at hip (Y = 2.0)
+  // Legs: parented to Torso at hip pivots (±0.5, -1.0, 0) -> world y=2.0
   const legTex = preset.clothing === 'bacon' ? createJeansLegTexture(preset.leftLeg) : null;
   const makeLegPivot = (name, x, color) => {
     const pivot = new THREE.Group();
-    pivot.position.set(x, 2.0, 0);
+    pivot.position.set(x, -1.0, 0);
     pivot.name = name;
     pivot.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: color, materialType: 'SmoothPlastic' };
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), makeLimbMat(color, legTex));
@@ -443,7 +562,7 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
     mesh.receiveShadow = true;
     mesh.userData = { redirectSelect: pivot };
     pivot.add(mesh);
-    rig.add(pivot);
+    torso.add(pivot);
     rig.userData.limbs[name] = pivot;
   };
   makeLegPivot('LeftLeg', -0.5, preset.leftLeg);
@@ -452,11 +571,12 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
   return rig;
 }
 
-// Evaluates built-in Roblox R6 animations at time t (seconds)
+// Evaluates built-in Roblox R6 procedural clips at time t (seconds).
+// Head stays attached to Torso naturally through parenting — NO manual head.position.y hack!
 export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
   if (!rig?.userData?.isR6Rig) return;
   const anim = rig.userData.activeAnim || 'idle';
-  if (anim === 'custom') return; // driven by authored per-joint keyframes!
+  if (anim === 'custom') return;
   const { Head, Torso, LeftArm, RightArm, LeftLeg, RightLeg } = rig.userData.limbs;
   const canMove = (limb) => !skipLimbs || !skipLimbs.has(limb.uuid);
 
@@ -472,18 +592,18 @@ export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
 
   const deg = Math.PI / 180;
   if (anim === 'idle') {
-    const phase = (t / 2.0) * Math.PI * 2;
+    const phase = (t / RIG_CLIPS.idle.length) * Math.PI * 2;
     if (canMove(LeftArm)) LeftArm.rotation.x = Math.sin(phase) * (3 * deg);
     if (canMove(RightArm)) RightArm.rotation.x = -Math.sin(phase) * (3 * deg);
     if (canMove(Head)) Head.rotation.y = Math.sin(phase) * (10 * deg);
   } else if (anim === 'walk') {
-    const s = Math.sin((t / 0.8) * Math.PI * 2);
+    const s = Math.sin((t / RIG_CLIPS.walk.length) * Math.PI * 2);
     if (canMove(LeftLeg)) LeftLeg.rotation.x = s * (30 * deg);
     if (canMove(RightLeg)) RightLeg.rotation.x = -s * (30 * deg);
     if (canMove(LeftArm)) LeftArm.rotation.x = -s * (25 * deg);
     if (canMove(RightArm)) RightArm.rotation.x = s * (25 * deg);
   } else if (anim === 'run') {
-    const s = Math.sin((t / 0.5) * Math.PI * 2);
+    const s = Math.sin((t / RIG_CLIPS.run.length) * Math.PI * 2);
     if (canMove(LeftLeg)) LeftLeg.rotation.x = s * (45 * deg);
     if (canMove(RightLeg)) RightLeg.rotation.x = -s * (45 * deg);
     if (canMove(LeftArm)) LeftArm.rotation.x = -s * (45 * deg);
@@ -496,7 +616,6 @@ export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
   } else if (anim === 'jump') {
     const hop = Math.abs(Math.sin(t * 4));
     if (canMove(Torso)) Torso.position.y = 3 + hop * 1.2;
-    if (canMove(Head)) Head.position.y = 4.6 + hop * 1.2;
     if (canMove(LeftArm)) LeftArm.rotation.x = -2.4 * hop;
     if (canMove(RightArm)) RightArm.rotation.x = -2.4 * hop;
     if (canMove(LeftLeg)) LeftLeg.rotation.x = 0.35 * hop;
@@ -522,14 +641,9 @@ export function applyR6PresetAnimation(rig, t, skipLimbs = null) {
       Torso.rotation.x = 1.45;
       Torso.position.y = 0.8;
     }
-    if (canMove(Head)) Head.position.y = 1.2;
     if (canMove(LeftArm)) LeftArm.rotation.z = -1.2;
     if (canMove(RightArm)) RightArm.rotation.z = 1.1;
     if (canMove(LeftLeg)) LeftLeg.rotation.x = 1.3;
     if (canMove(RightLeg)) RightLeg.rotation.x = 1.5;
-  }
-
-  if (anim !== 'jump' && anim !== 'ragdoll' && canMove(Head)) {
-    Head.position.y = 4.6 + (Torso.position.y - 3);
   }
 }

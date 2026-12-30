@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 
-export const EASING_MODES = ['linear', 'ease-in', 'ease-out', 'hold'];
+export const EASING_MODES = ['cut', 'linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold'];
 
 export function applyEasing(alpha, easing = 'linear') {
   const t = Math.max(0, Math.min(1, alpha));
-  if (easing === 'hold') return 0;
+  if (easing === 'hold' || easing === 'cut') return 0;
   if (easing === 'ease-in') return t * t;
   if (easing === 'ease-out') return 1 - (1 - t) * (1 - t);
+  if (easing === 'ease-in-out') {
+    return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  }
   return t; // linear
 }
 
@@ -39,6 +42,17 @@ export class KeyframeAnimator {
     return !!(list && list.length > 0);
   }
 
+  hasAnyTrackForRig(rig) {
+    if (!rig?.userData?.isR6Rig) return false;
+    if (this.hasTrack(rig)) return true;
+    if (rig.userData.limbs) {
+      for (const limb of Object.values(rig.userData.limbs)) {
+        if (this.hasTrack(limb)) return true;
+      }
+    }
+    return false;
+  }
+
   addKeyframe(obj, time, options = {}) {
     if (!obj) return null;
     this.objectMap.set(obj.uuid, obj);
@@ -48,20 +62,24 @@ export class KeyframeAnimator {
     const prevEasing = existingIdx >= 0 ? list[existingIdx].easing : 'linear';
     const easing = EASING_MODES.includes(options.easing) ? options.easing : prevEasing;
     const animState = obj.userData?.isR6Rig
-      ? (options.animState ?? obj.userData.activeAnim ?? 'idle')
+      ? (options.animState ?? obj.userData.activeAnim ?? 'custom')
       : (options.animState ?? null);
     const visible = options.visible !== undefined ? Boolean(options.visible) : Boolean(obj.visible);
+
+    const rigForPose = obj.userData?.isR6Rig
+      ? obj
+      : (obj.userData?.isRobloxLimb && obj.userData?.parentRig ? obj.userData.parentRig : null);
 
     let jointRotations = null;
     let torsoY = null;
     let headY = null;
-    if (obj.userData?.isR6Rig && obj.userData.limbs && (options.includeJoints || animState === 'custom')) {
+    if (rigForPose?.userData?.limbs) {
       jointRotations = {};
-      Object.entries(obj.userData.limbs).forEach(([name, limb]) => {
+      Object.entries(rigForPose.userData.limbs).forEach(([name, limb]) => {
         jointRotations[name] = limb.quaternion.toArray();
       });
-      torsoY = obj.userData.limbs.Torso?.position.y ?? 3;
-      headY = obj.userData.limbs.Head?.position.y ?? 4.6;
+      torsoY = rigForPose.userData.limbs.Torso?.position.y ?? 3;
+      headY = rigForPose.userData.limbs.Head?.position.y ?? 1.0;
     }
 
     const key = {
@@ -70,7 +88,7 @@ export class KeyframeAnimator {
       quat: obj.quaternion.clone(),
       scale: obj.scale.clone(),
       easing,
-      animState: jointRotations ? 'custom' : animState,
+      animState: rigForPose && obj.userData?.isR6Rig ? 'custom' : animState,
       visible,
       jointRotations,
       torsoY,
@@ -180,14 +198,18 @@ export class KeyframeAnimator {
   }
 
   _applyJointPose(obj, k0, k1 = null, easedAlpha = 0) {
-    if (!obj?.userData?.isR6Rig || !obj.userData.limbs) return;
-    const limbs = obj.userData.limbs;
+    const rig = obj?.userData?.isR6Rig
+      ? obj
+      : (obj?.userData?.isRobloxLimb && obj.userData.parentRig ? obj.userData.parentRig : null);
+    if (!rig?.userData?.limbs) return;
+    const limbs = rig.userData.limbs;
+    const normHeadY = (v) => (v > 2.5 ? 1.0 : v);
     if (k0?.jointRotations && (!k1 || !k1.jointRotations)) {
       Object.entries(k0.jointRotations).forEach(([name, arr]) => {
         if (limbs[name] && Array.isArray(arr)) limbs[name].quaternion.fromArray(arr);
       });
       if (k0.torsoY !== null && k0.torsoY !== undefined && limbs.Torso) limbs.Torso.position.y = k0.torsoY;
-      if (k0.headY !== null && k0.headY !== undefined && limbs.Head) limbs.Head.position.y = k0.headY;
+      if (k0.headY !== null && k0.headY !== undefined && limbs.Head) limbs.Head.position.y = normHeadY(k0.headY);
       return;
     }
     if (k0?.jointRotations && k1?.jointRotations) {
@@ -208,7 +230,7 @@ export class KeyframeAnimator {
         limbs.Torso.position.y = THREE.MathUtils.lerp(k0.torsoY, k1.torsoY, easedAlpha);
       }
       if (limbs.Head && k0.headY !== null && k1.headY !== null) {
-        limbs.Head.position.y = THREE.MathUtils.lerp(k0.headY, k1.headY, easedAlpha);
+        limbs.Head.position.y = THREE.MathUtils.lerp(normHeadY(k0.headY), normHeadY(k1.headY), easedAlpha);
       }
     }
   }
@@ -253,7 +275,7 @@ export class KeyframeAnimator {
           const alpha = (time - k0.time) / span;
           const easing = k0.easing || 'linear';
 
-          if (easing === 'hold') {
+          if (easing === 'hold' || easing === 'cut') {
             if (time >= k1.time - 0.0001) {
               obj.position.copy(k1.pos);
               obj.quaternion.copy(k1.quat);

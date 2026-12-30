@@ -3,7 +3,18 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { BRICK_COLORS, createStudTexture, createTextBubbleTexture, createSpawnDecalTexture, createSignTexture } from './textures.js';
 import { createRobloxPart, createRobloxMaterial, createTextBubble } from './parts.js';
-import { createR6Rig, applyR6PresetAnimation, setRigFace, setRigHair, setRigLimbColor, HAIR_STYLES } from './rigs.js';
+import {
+  createR6Rig,
+  applyR6PresetAnimation,
+  setRigFace,
+  setRigHair,
+  setRigLimbColor,
+  HAIR_STYLES,
+  DEFAULT_NAMED_POSES,
+  captureRigPose,
+  applyRigPose,
+  RIG_CLIPS
+} from './rigs.js';
 import { spawnPresetKit } from './presets.js';
 import { buildPremadeCity } from './city.js';
 import { KeyframeAnimator } from './animator.js';
@@ -180,6 +191,81 @@ const lightingCtrl = new LightingController({ scene, renderer, sunLight, hemiLig
 
 // --- State ---
 let stepped15Fps = false;
+let namedPoses = structuredClone(DEFAULT_NAMED_POSES);
+const shotThumbs = new Map(); // shot.id -> dataURL (9:16 PNG)
+
+// Viewport hinge pivot indicator (visible whenever a Part is selected)
+const pivotMarker = new THREE.Mesh(
+  new THREE.OctahedronGeometry(0.24, 0),
+  new THREE.MeshBasicMaterial({ color: 0xffb703, depthTest: false, transparent: true, opacity: 0.92 })
+);
+pivotMarker.name = 'PivotMarker';
+pivotMarker.renderOrder = 999;
+pivotMarker.visible = false;
+scene.add(pivotMarker);
+
+function getWorldPivotOf(obj) {
+  const pv = obj?.userData?.pivot;
+  if (!pv || (pv[0] === 0 && pv[1] === 0 && pv[2] === 0)) {
+    const out = new THREE.Vector3();
+    if (obj) obj.getWorldPosition(out);
+    return out;
+  }
+  const offsetParent = new THREE.Vector3(pv[0], pv[1], pv[2]).applyQuaternion(obj.quaternion);
+  const localPos = obj.position.clone().add(offsetParent);
+  return obj.parent ? obj.parent.localToWorld(localPos) : localPos;
+}
+
+function updatePivotMarker() {
+  if (!selectedObject || !selectedObject.isMesh || selectedObject.userData?.isR6Rig) {
+    pivotMarker.visible = false;
+    return;
+  }
+  const pv = selectedObject.userData?.pivot || [0, 0, 0];
+  const hasPivot = pv[0] !== 0 || pv[1] !== 0 || pv[2] !== 0;
+  pivotMarker.visible = hasPivot;
+  if (hasPivot) {
+    pivotMarker.position.copy(getWorldPivotOf(selectedObject));
+  }
+}
+
+// Rotates a part about its local hinge pivot (in parent studs): p' = pivot + R_delta * (p - pivot)
+function rotateAboutPivot(obj, nextEuler) {
+  const pv = obj?.userData?.pivot;
+  if (!pv || (pv[0] === 0 && pv[1] === 0 && pv[2] === 0)) {
+    obj.rotation.copy(nextEuler);
+    return;
+  }
+  const prevQuat = obj.quaternion.clone();
+  const nextQuat = new THREE.Quaternion().setFromEuler(nextEuler);
+  const pivotParent = obj.position.clone().add(new THREE.Vector3(pv[0], pv[1], pv[2]).applyQuaternion(prevQuat));
+  const qDelta = nextQuat.clone().multiply(prevQuat.clone().invert());
+  obj.position.sub(pivotParent).applyQuaternion(qDelta).add(pivotParent);
+  obj.quaternion.copy(nextQuat);
+}
+
+// Scales TextBubble billboards flagged constantScreenSize to hold a fixed fraction of vertical frame height at any distance
+function updateConstantScreenBubbles(activeCam) {
+  if (!activeCam) return;
+  const tanHalfFov = Math.tan(THREE.MathUtils.degToRad((activeCam.fov || 60) * 0.5));
+  const worldPos = new THREE.Vector3();
+  workspace.traverse((obj) => {
+    if (obj.userData?.shape !== 'TextBubble') return;
+    const base = obj.userData.baseBubbleSize || [4.5, 1.4];
+    const textH = Number(obj.userData.textHeightStuds ?? 0.35);
+    const ratio = textH / 0.35;
+    if (obj.userData.constantScreenSize) {
+      obj.getWorldPosition(worldPos);
+      const dist = Math.max(1, activeCam.position.distanceTo(worldPos));
+      // Hold text height at a readable constant fraction of frame height (default ~3.5% for textH=0.35)
+      const desiredBubbleH = (2 * dist * tanHalfFov) * (0.095 * ratio);
+      const desiredBubbleW = desiredBubbleH * (4.5 / 1.4);
+      obj.scale.set(desiredBubbleW, desiredBubbleH, 1);
+    } else {
+      obj.scale.set(4.5 * ratio, 1.4 * ratio, 1);
+    }
+  });
+}
 let selectedObject = null;
 let selectedKeyIndex = -1;
 let lastFocusArea = 'viewport'; // 'viewport' | 'timeline'
@@ -247,6 +333,16 @@ transform.addEventListener('dragging-changed', (e) => {
 
 transform.addEventListener('objectChange', () => {
   if (selectedObject) {
+    if (selectedObject.userData?.limbName) {
+      let cur = selectedObject.parent;
+      while (cur) {
+        if (cur.userData?.isR6Rig) {
+          cur.userData.activeAnim = 'custom';
+          break;
+        }
+        cur = cur.parent;
+      }
+    }
     if (selectedObject.userData?.studSize) {
       selectedObject.userData.studSize = [
         Number(selectedObject.scale.x.toFixed(2)),
@@ -361,11 +457,15 @@ function serializeObjectNode(obj) {
     hairStyle: obj.userData?.hairStyle || 'none',
     hairColor: obj.userData?.hairColor || '#4A3321',
     limbColors: obj.userData?.limbColors ? { ...obj.userData.limbColors } : null,
+    limbPose: obj.userData?.isR6Rig ? captureRigPose(obj) : null,
     activeAnim: obj.userData?.activeAnim || 'idle',
     customShirtDataUrl: obj.userData?.customShirtDataUrl || null,
     customPantsDataUrl: obj.userData?.customPantsDataUrl || null,
     customFaceDataUrl: obj.userData?.customFaceDataUrl || null,
     bubbleText: obj.userData?.bubbleText || null,
+    bubbleTextHeight: obj.userData?.shape === 'TextBubble' ? Number(obj.userData.textHeightStuds ?? 0.35) : null,
+    bubbleConstantScreenSize: obj.userData?.shape === 'TextBubble' ? Boolean(obj.userData.constantScreenSize) : null,
+    pivot: Array.isArray(obj.userData?.pivot) ? [...obj.userData.pivot] : [0, 0, 0],
     brickColor: obj.userData?.brickColor || '#A3A2A5',
     materialType: obj.userData?.materialType || 'Plastic',
     transparency: obj.userData?.transparency ?? 0,
@@ -429,6 +529,24 @@ function deserializeObjectNode(it) {
   if (it.isR6Rig) {
     obj = createR6Rig(it.rigPreset || 'Noob', it.position || [0, 0, 0]);
     obj.userData.activeAnim = it.activeAnim || 'idle';
+    // Restore saved limb pose BEFORE activeAnim so posed rigs never snap back on reload!
+    if (it.limbPose?.jointRotations) {
+      applyRigPose(obj, it.limbPose);
+      if (it.activeAnim === 'custom') {
+        obj.userData.activeAnim = 'custom';
+      } else if (!it.activeAnim || it.activeAnim === 'idle') {
+        const ty = it.limbPose.torsoY;
+        const hy = it.limbPose.headY;
+        const movedTorso = ty !== null && ty !== undefined && Math.abs(Number(ty) - 3.0) > 0.01;
+        const movedHead = hy !== null && hy !== undefined && Number(hy) <= 2.5 && Math.abs(Number(hy) - 1.0) > 0.01;
+        const posedJoint = Object.values(it.limbPose.jointRotations).some(
+          (q) => Array.isArray(q) && q.length === 4 && (Math.abs(q[0]) > 0.1 || Math.abs(q[1]) > 0.1 || Math.abs(q[2]) > 0.1)
+        );
+        if (movedTorso || movedHead || posedJoint) {
+          obj.userData.activeAnim = 'custom';
+        }
+      }
+    }
     if (it.faceType) setRigFace(obj, it.faceType);
     if (it.limbColors && typeof it.limbColors === 'object') {
       Object.entries(it.limbColors).forEach(([limbName, hex]) => {
@@ -456,7 +574,10 @@ function deserializeObjectNode(it) {
       });
     }
   } else if (it.shape === 'TextBubble') {
-    obj = createTextBubble(it.bubbleText || 'Hello!', it.position || [0, 6, 0]);
+    obj = createTextBubble(it.bubbleText || 'Hello!', it.position || [0, 6, 0], {
+      textHeightStuds: it.bubbleTextHeight ?? 0.35,
+      constantScreenSize: Boolean(it.bubbleConstantScreenSize)
+    });
   } else if (it.className === 'Model' && Array.isArray(it.children)) {
     obj = new THREE.Group();
     obj.name = it.name || 'Model';
@@ -473,7 +594,8 @@ function deserializeObjectNode(it) {
       color: it.brickColor || '#A3A2A5',
       material: it.materialType || 'Plastic',
       transparency: it.transparency ?? 0,
-      position: it.position || [0, 0.5, 0]
+      position: it.position || [0, 0.5, 0],
+      pivot: Array.isArray(it.pivot) ? it.pivot : [0, 0, 0]
     });
     if (it.isSpawnLocation || it.className === 'SpawnLocation') {
       const decalMat = new THREE.MeshStandardMaterial({
@@ -506,6 +628,9 @@ function deserializeObjectNode(it) {
   }
 
   obj.name = it.name || obj.name;
+  if (Array.isArray(it.pivot)) {
+    obj.userData.pivot = [...it.pivot];
+  }
   if (it.rotation) {
     obj.rotation.set(it.rotation[0], it.rotation[1], it.rotation[2]);
   }
@@ -527,13 +652,14 @@ function deserializeObjectNode(it) {
 
 function captureSnapshot() {
   return {
-    version: 3,
+    version: 4,
     units: 'studs',
     sky: currentSky,
     gridVisible: gridHelper.visible,
     loop: document.getElementById('tl-loop-chk').checked,
     stepped15Fps,
     lighting: lightingCtrl.serialize(),
+    poses: structuredClone(namedPoses),
     items: workspace.children.map((obj) => serializeObjectNode(obj)),
     timeline: animator.serialize(getRefForObject),
     shots: shotMgr.serialize(),
@@ -543,7 +669,11 @@ function captureSnapshot() {
       position: camera.position.toArray(),
       target: orbit.target.toArray(),
       fov: camera.fov,
-      mount: cameraMount ? { ...cameraMount } : null
+      mount: cameraMount ? { ...cameraMount } : null,
+      tracks: shotMgr.getAll().map((s) => ({
+        shotId: s.id,
+        keys: Array.isArray(s.cameraTrack) ? s.cameraTrack.map((k) => ({ ...k })) : []
+      }))
     },
     selectedRef: selectedObject ? getRefForObject(selectedObject) : null
   };
@@ -587,6 +717,19 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
   }
 
   shotMgr.deserialize(data.shots);
+  if (Array.isArray(data.camera?.tracks)) {
+    data.camera.tracks.forEach((tr) => {
+      const s = shotMgr.getAll().find((sh) => sh.id === tr.shotId);
+      if (s && (!Array.isArray(s.cameraTrack) || s.cameraTrack.length === 0) && Array.isArray(tr.keys)) {
+        s.cameraTrack = tr.keys.map((k) => ({ ...k }));
+      }
+    });
+  }
+  if (data.poses && typeof data.poses === 'object') {
+    namedPoses = structuredClone(data.poses);
+  } else {
+    namedPoses = structuredClone(DEFAULT_NAMED_POSES);
+  }
   captionMgr.deserialize(data.captions);
 
   if (decodeAudio) {
@@ -693,6 +836,7 @@ function selectObject(obj) {
   renderExplorer();
   renderProperties();
   renderTimelineBar();
+  updatePivotMarker();
 }
 
 function setTool(tool) {
@@ -750,7 +894,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (target.userData?.redirectSelect) {
     target = target.userData.redirectSelect;
   }
-  if (!e.shiftKey) {
+  if (e.shiftKey) {
     let cur = target;
     while (cur.parent && cur.parent !== workspace) {
       cur = cur.parent;
@@ -995,40 +1139,171 @@ function renderProperties() {
   });
   addRow('Size (Studs)', sizeWrap);
 
-  // Orientation (Degrees)
+  // Orientation (Degrees) — rotates about local hinge pivot when pivot != [0,0,0]
   const rotWrap = document.createElement('div');
   rotWrap.className = 'prop-vec3';
+  const rotInputs = {};
   ['x', 'y', 'z'].forEach((axis) => {
     const inp = document.createElement('input');
     inp.type = 'number';
     inp.step = '15';
     inp.value = THREE.MathUtils.radToDeg(obj.rotation[axis]).toFixed(0);
+    rotInputs[axis] = inp;
     inp.onchange = () => {
       pushUndo();
-      obj.rotation[axis] = THREE.MathUtils.degToRad(parseFloat(inp.value) || 0);
+      const nextEuler = new THREE.Euler(
+        THREE.MathUtils.degToRad(parseFloat(rotInputs.x.value) || 0),
+        THREE.MathUtils.degToRad(parseFloat(rotInputs.y.value) || 0),
+        THREE.MathUtils.degToRad(parseFloat(rotInputs.z.value) || 0),
+        obj.rotation.order
+      );
+      rotateAboutPivot(obj, nextEuler);
+      if (obj.userData?.limbName) {
+        let cur = obj.parent;
+        while (cur) {
+          if (cur.userData?.isR6Rig) {
+            cur.userData.activeAnim = 'custom';
+            break;
+          }
+          cur = cur.parent;
+        }
+      }
       selectionBox.update();
+      updatePivotMarker();
     };
     rotWrap.appendChild(inp);
   });
   addRow('Orientation', rotWrap);
 
-  // R6 Rig Animation Preset, Face, Hair, Per-Limb Colors & Flat Clothing Texture Slots
+  // Hinge Pivot (Local Studs) for any Part/Mesh (door edge hinge, lever stop, etc.)
+  if (obj.isMesh && !obj.userData?.isR6Rig && obj.userData?.shape !== 'TextBubble') {
+    if (!Array.isArray(obj.userData.pivot)) obj.userData.pivot = [0, 0, 0];
+    const pv = obj.userData.pivot;
+    const pvWrap = document.createElement('div');
+    pvWrap.className = 'prop-vec3';
+    [0, 1, 2].forEach((idx) => {
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.step = '0.05';
+      inp.value = Number(pv[idx] || 0).toFixed(2);
+      inp.onchange = () => {
+        pushUndo();
+        obj.userData.pivot[idx] = parseFloat(inp.value) || 0;
+        updatePivotMarker();
+      };
+      pvWrap.appendChild(inp);
+    });
+    addRow('Pivot (Studs)', pvWrap);
+
+    const snapWrap = document.createElement('div');
+    snapWrap.style.display = 'flex';
+    snapWrap.style.flexWrap = 'wrap';
+    snapWrap.style.gap = '3px';
+    const sx = obj.scale.x / 2;
+    const sy = obj.scale.y / 2;
+    const sz = obj.scale.z / 2;
+    [
+      ['Ctr', [0, 0, 0]],
+      ['-X', [-sx, 0, 0]],
+      ['+X', [sx, 0, 0]],
+      ['-Y', [0, -sy, 0]],
+      ['+Y', [0, sy, 0]],
+      ['-Z', [0, 0, -sz]],
+      ['+Z', [0, 0, sz]],
+      ['Cnr', [-sx, -sy, -sz]]
+    ].forEach(([lbl, vec]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tl-btn mini';
+      b.textContent = lbl;
+      b.onclick = () => {
+        pushUndo();
+        obj.userData.pivot = vec.map((v) => Number(v.toFixed(3)));
+        updatePivotMarker();
+        renderProperties();
+      };
+      snapWrap.appendChild(b);
+    });
+    addRow('Snap Pivot', snapWrap);
+  }
+
+  // R6 Rig Animation Clip, Named Poses, Face, Hair, Per-Limb Colors & Flat Clothing Texture Slots
   if (obj.userData?.isR6Rig) {
     const animSel = document.createElement('select');
     animSel.className = 'prop-select';
     ['idle', 'walk', 'run', 'hold', 'jump', 'wave', 'dance', 'ragdoll', 'custom'].forEach((a) => {
       const opt = document.createElement('option');
       opt.value = a;
-      opt.textContent = a === 'custom' ? 'Custom Pose (Joints)' : a.charAt(0).toUpperCase() + a.slice(1);
+      const clip = RIG_CLIPS[a];
+      const meta = clip && clip.strideStuds > 0
+        ? ` (${clip.length}s · ${clip.strideStuds}st)`
+        : (clip ? ` (${clip.length}s)` : '');
+      opt.textContent = a === 'custom' ? 'Custom Pose (Joints)' : `${a.charAt(0).toUpperCase() + a.slice(1)}${meta}`;
       if (obj.userData.activeAnim === a) opt.selected = true;
       animSel.appendChild(opt);
     });
     animSel.onchange = () => {
       pushUndo();
       obj.userData.activeAnim = animSel.value;
-      applyR6PresetAnimation(obj, playTime, getSkipLimbsForRig(obj));
+      if (!animator.hasAnyTrackForRig(obj)) {
+        applyR6PresetAnimation(obj, playTime, getSkipLimbsForRig(obj));
+      }
     };
-    addRow('R6 Animation', animSel);
+    addRow('R6 Clip', animSel);
+
+    // Reusable Named Poses (sit, grip, wave, look-left + user saved poses)
+    const poseWrap = document.createElement('div');
+    poseWrap.style.display = 'flex';
+    poseWrap.style.flexWrap = 'wrap';
+    poseWrap.style.gap = '3px';
+    poseWrap.style.alignItems = 'center';
+    const poseSel = document.createElement('select');
+    poseSel.className = 'prop-select';
+    poseSel.style.flex = '1';
+    Object.keys(namedPoses).forEach((pn) => {
+      const opt = document.createElement('option');
+      opt.value = pn;
+      opt.textContent = pn;
+      poseSel.appendChild(opt);
+    });
+    const applyPoseBtn = document.createElement('button');
+    applyPoseBtn.type = 'button';
+    applyPoseBtn.className = 'tl-btn mini accent';
+    applyPoseBtn.textContent = 'Apply';
+    applyPoseBtn.onclick = () => {
+      const p = namedPoses[poseSel.value];
+      if (!p) return;
+      pushUndo();
+      obj.userData.activeAnim = 'custom';
+      applyRigPose(obj, p);
+      selectionBox.update();
+      renderProperties();
+    };
+    const savePoseBtn = document.createElement('button');
+    savePoseBtn.type = 'button';
+    savePoseBtn.className = 'tl-btn mini';
+    savePoseBtn.textContent = 'Save';
+    savePoseBtn.onclick = () => {
+      const name = prompt('Name this pose (e.g. sit, reach, react):', 'pose1');
+      if (!name || !name.trim()) return;
+      pushUndo();
+      namedPoses[name.trim()] = captureRigPose(obj);
+      renderProperties();
+    };
+    const delPoseBtn = document.createElement('button');
+    delPoseBtn.type = 'button';
+    delPoseBtn.className = 'tl-btn mini danger';
+    delPoseBtn.textContent = '×';
+    delPoseBtn.title = 'Delete selected pose';
+    delPoseBtn.onclick = () => {
+      const pn = poseSel.value;
+      if (!pn || !namedPoses[pn]) return;
+      pushUndo();
+      delete namedPoses[pn];
+      renderProperties();
+    };
+    poseWrap.append(poseSel, applyPoseBtn, savePoseBtn, delPoseBtn);
+    addRow('Named Pose', poseWrap);
 
     const faceSel = document.createElement('select');
     faceSel.className = 'prop-select';
@@ -1182,6 +1457,36 @@ function renderProperties() {
       }
     };
     addRow('Bubble Text', txtInp);
+
+    const hInp = document.createElement('input');
+    hInp.type = 'number';
+    hInp.className = 'prop-input';
+    hInp.min = '0.1';
+    hInp.max = '4';
+    hInp.step = '0.05';
+    hInp.value = String(Number(obj.userData.textHeightStuds ?? 0.35).toFixed(2));
+    hInp.onchange = () => {
+      pushUndo();
+      obj.userData.textHeightStuds = Math.max(0.1, Math.min(4, parseFloat(hInp.value) || 0.35));
+      updateConstantScreenBubbles(camera);
+    };
+    addRow('Text H (Studs)', hInp);
+
+    const constLabel = document.createElement('label');
+    constLabel.style.display = 'flex';
+    constLabel.style.alignItems = 'center';
+    constLabel.style.gap = '6px';
+    constLabel.style.fontSize = '11px';
+    const constChk = document.createElement('input');
+    constChk.type = 'checkbox';
+    constChk.checked = Boolean(obj.userData.constantScreenSize);
+    constChk.onchange = () => {
+      pushUndo();
+      obj.userData.constantScreenSize = constChk.checked;
+      updateConstantScreenBubbles(camera);
+    };
+    constLabel.append(constChk, document.createTextNode('Constant Screen Size'));
+    addRow('Billboard', constLabel);
   }
 
   // BrickColor & Material for Mesh Parts
@@ -1577,34 +1882,27 @@ tlDelKeyBtn.onclick = deleteSelectedKeyAction;
 document.getElementById('kf-insp-delete').onclick = deleteSelectedKeyAction;
 document.getElementById('btn-delete-keyframe').onclick = deleteSelectedKeyAction;
 
-const addKeyAction = (opts = {}) => {
+const addKeyAction = () => {
   if (!selectedObject) return;
-  // If user hits Key Pose while a limb is selected, key its parent R6 rig's full joint pose!
-  const target = (opts.includeJoints && selectedObject.userData?.isRobloxLimb && selectedObject.userData.parentRig)
-    ? selectedObject.userData.parentRig
-    : selectedObject;
-  const wantJoints = !!(opts.includeJoints || (target.userData?.isR6Rig && target.userData.activeAnim === 'custom'));
   pushUndo();
-  if (wantJoints && target.userData?.isR6Rig) {
-    target.userData.activeAnim = 'custom';
+  const rigForPose = selectedObject.userData?.isR6Rig
+    ? selectedObject
+    : (selectedObject.userData?.isRobloxLimb && selectedObject.userData.parentRig ? selectedObject.userData.parentRig : null);
+  if (rigForPose) {
+    rigForPose.userData.activeAnim = 'custom';
   }
-  const res = animator.addKeyframe(target, playTime, {
+  const res = animator.addKeyframe(selectedObject, playTime, {
     easing: tlEasingSelect.value,
-    visible: target.visible,
-    animState: target.userData?.isR6Rig ? (target.userData.activeAnim || 'idle') : null,
-    includeJoints: wantJoints
+    visible: selectedObject.visible,
+    animState: selectedObject.userData?.isR6Rig ? 'custom' : null
   });
   if (res) selectedKeyIndex = res.index;
   renderTimelineBar();
   renderExplorer();
   renderProperties();
 };
-document.getElementById('tl-add-key').onclick = () => addKeyAction({ includeJoints: false });
-document.getElementById('btn-add-keyframe').onclick = () => addKeyAction({ includeJoints: false });
-const tlKeyPoseBtn = document.getElementById('tl-key-pose-btn');
-if (tlKeyPoseBtn) {
-  tlKeyPoseBtn.onclick = () => addKeyAction({ includeJoints: true });
-}
+document.getElementById('tl-add-key').onclick = addKeyAction;
+document.getElementById('btn-add-keyframe').onclick = addKeyAction;
 document.getElementById('btn-clear-keyframes').onclick = () => {
   if (!selectedObject) return;
   pushUndo();
@@ -1625,21 +1923,22 @@ function updateCaptionPreview(time) {
   document.getElementById('caption-preview-layer').classList.toggle('shorts-active', shortsMode);
 }
 
-// --- Frame Evaluation (Timeline + Rigs + Lights + Shots + Attached Head-Cam + Captions) ---
+// --- Frame Evaluation (Timeline + Rigs + Time-of-Day + Practical Events) ---
 function evaluateSceneAt(time) {
   const evalTime = stepped15Fps ? Math.floor(time * 15) / 15 : time;
 
-  // 1. Evaluate all independent object/limb keyframe tracks (preserves multi-object animation!)
+  // 1. Evaluate all independent object/limb keyframe tracks (full rig poses interpolate & hold cleanly!)
   animator.evaluate(evalTime);
 
-  // 2. Apply R6 preset animations (respecting any limbs that have custom manual keyframes)
+  // 2. Apply R6 procedural clips ONLY when the rig has NO authored track (the track itself is the guard!)
   workspace.children.forEach((child) => {
-    if (child.userData?.isR6Rig) {
+    if (child.userData?.isR6Rig && !animator.hasAnyTrackForRig(child)) {
       applyR6PresetAnimation(child, evalTime, getSkipLimbsForRig(child));
     }
   });
 
-  // 3. Apply single timeline light ON/OFF switch events
+  // 3. Evaluate animated time-of-day lighting track (if keys exist), then single practical ON/OFF switch events
+  lightingCtrl.evaluateLightingTrack(evalTime);
   lightingCtrl.applyPracticalStates(evalTime);
 }
 
@@ -1667,6 +1966,8 @@ function updatePlaybackFrame({ forceFollowShots = false } = {}) {
     if (cameraMount) applyMountedCamera(camera, orbit.target);
   }
 
+  updateConstantScreenBubbles(camera);
+  updatePivotMarker();
   updateCaptionPreview(playTime);
   if (selectedObject) selectionBox.update();
 }
@@ -1759,6 +2060,54 @@ document.getElementById('btn-save-shot').onclick = () => {
   updateDockBadges();
 };
 
+const _thumbRT = new THREE.WebGLRenderTarget(108, 192);
+const _thumbBuf = new Uint8Array(108 * 192 * 4);
+const _thumbCanvas = document.createElement('canvas');
+_thumbCanvas.width = 108;
+_thumbCanvas.height = 192;
+const _thumbCtx = _thumbCanvas.getContext('2d');
+
+function renderShotThumbnail(shot) {
+  if (!shot || recorder.isRecording) return null;
+  try {
+    const pose = shotMgr.computeShotPose(shot, resolveObjectByRef, shot.inTime);
+    const thumbCam = new THREE.PerspectiveCamera(pose.fov, 0.5625, 0.2, 1000);
+    thumbCam.position.copy(pose.position);
+    thumbCam.quaternion.copy(pose.quaternion);
+    const prevSelVis = selectionBox.visible;
+    const prevGizmoVis = transform.getHelper().visible;
+    const prevPivotVis = pivotMarker.visible;
+    const prevTarget = renderer.getRenderTarget();
+
+    selectionBox.visible = false;
+    transform.getHelper().visible = false;
+    pivotMarker.visible = false;
+
+    renderer.setRenderTarget(_thumbRT);
+    renderer.render(scene, thumbCam);
+    renderer.readRenderTargetPixels(_thumbRT, 0, 0, 108, 192, _thumbBuf);
+    renderer.setRenderTarget(prevTarget);
+
+    selectionBox.visible = prevSelVis;
+    transform.getHelper().visible = prevGizmoVis;
+    pivotMarker.visible = prevPivotVis;
+
+    const imgData = _thumbCtx.createImageData(108, 192);
+    // Flip Y from WebGL bottom-left to Canvas top-left
+    for (let y = 0; y < 192; y++) {
+      const srcRow = (191 - y) * 108 * 4;
+      const dstRow = y * 108 * 4;
+      imgData.data.set(_thumbBuf.subarray(srcRow, srcRow + 108 * 4), dstRow);
+    }
+    _thumbCtx.putImageData(imgData, 0, 0);
+    const url = _thumbCanvas.toDataURL('image/jpeg', 0.72);
+    shotThumbs.set(shot.id, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 function renderShotsList() {
   const list = document.getElementById('shots-list');
   const shots = shotMgr.getAll();
@@ -1772,11 +2121,29 @@ function renderShotsList() {
   shots.forEach((shot, idx) => {
     const row = document.createElement('div');
     row.className = `shot-row${activeShotId === shot.id ? ' active' : ''}`;
+    row.style.flexWrap = 'wrap';
+
+    // 9:16 thumbnail rendered from exact export pose
+    const thumbUrl = shotThumbs.get(shot.id) || renderShotThumbnail(shot);
+    if (thumbUrl) {
+      const img = document.createElement('img');
+      img.className = 'shot-thumb';
+      img.src = thumbUrl;
+      img.alt = shot.name;
+      row.appendChild(img);
+    }
+
+    const pose = shotMgr.computeShotPose(shot, resolveObjectByRef, shot.inTime);
 
     const badge = document.createElement('span');
     badge.className = `shot-type-badge${shot.type === 'attached' ? ' attached' : ''}`;
     badge.textContent = shot.type === 'attached' ? `Head-Cam: ${shot.attachedLabel || 'Part'}` : 'Free Cam';
     row.appendChild(badge);
+
+    const metaBadge = document.createElement('span');
+    metaBadge.className = 'shot-meta-badge';
+    metaBadge.textContent = `FOV ${Math.round(pose.fov)}° · ${pose.distance.toFixed(1)}st`;
+    row.appendChild(metaBadge);
 
     const nameInp = document.createElement('input');
     nameInp.className = 'tl-text-input';
@@ -1870,14 +2237,15 @@ function renderShotsList() {
     const previewBtn = document.createElement('button');
     previewBtn.className = 'tl-btn mini';
     previewBtn.textContent = '👁 View';
-    previewBtn.title = 'Jump playhead & preview this shot';
+    previewBtn.title = 'Jump playhead, preview & refresh thumbnail';
     previewBtn.onclick = () => {
       playTime = shot.inTime;
       scrubber.value = String(playTime);
       evaluateSceneAt(playTime);
-      shotMgr.applyShotToCamera(shot, camera, orbit.target, resolveObjectByRef);
+      shotMgr.applyShotToCamera(shot, camera, orbit.target, resolveObjectByRef, null, playTime, 30);
       activeShotId = shot.id;
       updateShotHud(shot);
+      renderShotThumbnail(shot);
       renderShotsList();
     };
     row.appendChild(previewBtn);
@@ -1885,7 +2253,7 @@ function renderShotsList() {
     const updateBtn = document.createElement('button');
     updateBtn.className = 'tl-btn mini';
     updateBtn.textContent = '↻ Update';
-    updateBtn.title = 'Overwrite this shot with the current camera';
+    updateBtn.title = 'Overwrite this shot with the current camera & refresh thumbnail';
     updateBtn.onclick = () => {
       pushUndo();
       const captured = captureCameraAsShotObj(shot.name);
@@ -1894,10 +2262,33 @@ function renderShotsList() {
         inTime: shot.inTime,
         outTime: shot.outTime
       });
+      renderShotThumbnail(shot);
       renderShotsList();
       renderShotsStrip();
     };
     row.appendChild(updateBtn);
+
+    const addCamKeyBtn = document.createElement('button');
+    addCamKeyBtn.className = 'tl-btn mini accent';
+    addCamKeyBtn.textContent = '◆ + Cam Key';
+    addCamKeyBtn.title = 'Add camera move keyframe inside this shot at current playhead';
+    addCamKeyBtn.onclick = () => {
+      pushUndo();
+      const keyT = Math.max(shot.inTime, Math.min(shot.outTime, playTime));
+      shotMgr.addCameraKey(shot.id, {
+        time: keyT,
+        position: camera.position.toArray(),
+        lookAt: orbit.target.toArray(),
+        localOffset: cameraMount ? [...cameraMount.localOffset] : [...shot.localOffset],
+        localLookAt: cameraMount ? [...cameraMount.localLookAt] : [...shot.localLookAt],
+        fov: camera.fov,
+        roll: 0,
+        easing: tlEasingSelect.value || 'linear'
+      });
+      renderShotThumbnail(shot);
+      renderShotsList();
+    };
+    row.appendChild(addCamKeyBtn);
 
     const upBtn = document.createElement('button');
     upBtn.className = 'tl-btn mini';
@@ -1926,12 +2317,50 @@ function renderShotsList() {
     delBtn.textContent = '✕';
     delBtn.onclick = () => {
       pushUndo();
+      shotThumbs.delete(shot.id);
       shotMgr.deleteShot(shot.id);
       renderShotsList();
       renderShotsStrip();
       updateDockBadges();
     };
     row.appendChild(delBtn);
+
+    // Camera move keys row inside this shot
+    if (Array.isArray(shot.cameraTrack) && shot.cameraTrack.length > 0) {
+      const keysRow = document.createElement('div');
+      keysRow.className = 'shot-camkeys-row';
+      const lbl = document.createElement('span');
+      lbl.className = 'shot-meta-badge';
+      lbl.textContent = `Cam Keys (${shot.cameraTrack.length}):`;
+      keysRow.appendChild(lbl);
+      shot.cameraTrack.forEach((ck, kIdx) => {
+        const chip = document.createElement('span');
+        chip.className = 'light-event-chip';
+        const jBtn = document.createElement('button');
+        jBtn.type = 'button';
+        jBtn.className = 'tl-btn mini';
+        jBtn.textContent = `${ck.time.toFixed(2)}s (${ck.easing}, ${Math.round(ck.fov)}°)`;
+        jBtn.onclick = () => {
+          playTime = ck.time;
+          scrubber.value = String(playTime);
+          evaluateSceneAt(playTime);
+          shotMgr.applyShotToCamera(shot, camera, orbit.target, resolveObjectByRef, null, playTime, 30);
+          updateShotHud(shot);
+        };
+        const rmBtn = document.createElement('button');
+        rmBtn.type = 'button';
+        rmBtn.className = 'tl-btn mini danger';
+        rmBtn.textContent = '×';
+        rmBtn.onclick = () => {
+          pushUndo();
+          shotMgr.deleteCameraKey(shot.id, kIdx);
+          renderShotsList();
+        };
+        chip.append(jBtn, rmBtn);
+        keysRow.appendChild(chip);
+      });
+      row.appendChild(keysRow);
+    }
 
     list.appendChild(row);
   });
@@ -2413,6 +2842,47 @@ function renderLightsPanel() {
   if (!container) return;
   container.innerHTML = '';
 
+  // Time-of-Day Animated Lighting Track keys
+  const lkWrap = document.createElement('div');
+  lkWrap.className = 'light-events-strip';
+  const lkTitle = document.createElement('span');
+  lkTitle.className = 'light-group-title';
+  lkTitle.textContent = `Time-of-Day Track (${lightingCtrl.lightingTrack.length})`;
+  lkWrap.appendChild(lkTitle);
+
+  if (lightingCtrl.lightingTrack.length === 0) {
+    const hint = document.createElement('span');
+    hint.className = 'tl-time';
+    hint.textContent = 'Set DAY/NIGHT/Auto hour and click "◆ + Light Key" to animate sky & exposure.';
+    lkWrap.appendChild(hint);
+  } else {
+    lightingCtrl.lightingTrack.forEach((lk) => {
+      const chip = document.createElement('span');
+      chip.className = 'light-event-chip';
+      const jBtn = document.createElement('button');
+      jBtn.type = 'button';
+      jBtn.className = 'tl-btn mini';
+      jBtn.textContent = `${lk.time.toFixed(2)}s ${formatHourHHMM(lk.hour)} (${lk.easing})`;
+      jBtn.onclick = () => {
+        playTime = Math.min(animator.duration, Math.max(0, lk.time));
+        scrubber.value = String(playTime);
+        updatePlaybackFrame();
+      };
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'tl-btn mini danger';
+      rmBtn.textContent = '×';
+      rmBtn.onclick = () => {
+        pushUndo();
+        lightingCtrl.deleteLightingKey(lk.id);
+        renderLightsPanel();
+      };
+      chip.append(jBtn, rmBtn);
+      lkWrap.appendChild(chip);
+    });
+  }
+  container.appendChild(lkWrap);
+
   // Single Timeline Light Events strip (NOT animation curves!)
   const evWrap = document.createElement('div');
   evWrap.className = 'light-events-strip';
@@ -2633,6 +3103,12 @@ document.getElementById('btn-rescan-lights')?.addEventListener('click', () => {
   updateDockBadges();
 });
 
+document.getElementById('btn-add-light-key')?.addEventListener('click', () => {
+  pushUndo();
+  lightingCtrl.addLightingKey(playTime, tlEasingSelect?.value || 'linear');
+  renderLightsPanel();
+});
+
 // Sky & Atmosphere (keep sunset/neon working with skyDome + FogExp2)
 const SKY_PRESETS = {
   sunset: { hor: '#e08952', top: '#4a5588', hemi: '#fed7aa', sun: '#fb923c', intensity: 1.5, fog: 0.011, exp: 1.05 },
@@ -2774,7 +3250,9 @@ document.getElementById('btn-delete').onclick = () => deleteObject(selectedObjec
 
 // True 9:16 Viewport Toggle (9:16 is the DEFAULT so preview matches 1080x1920 export pixel-for-pixel!)
 let wideViewport = false;
+const shortsOverlayEl = document.getElementById('shorts-overlay');
 const btnShortsMode = document.getElementById('btn-shorts-mode');
+if (shortsOverlayEl) shortsOverlayEl.classList.remove('hidden');
 if (btnShortsMode) {
   btnShortsMode.classList.add('active');
   btnShortsMode.textContent = '9:16 Viewport';
@@ -2784,7 +3262,7 @@ if (btnShortsMode) {
     wrapper.classList.toggle('wide-view', wideViewport);
     e.currentTarget.classList.toggle('active', !wideViewport);
     e.currentTarget.textContent = wideViewport ? 'Wide Viewport' : '9:16 Viewport';
-    document.getElementById('shorts-overlay').classList.add('hidden'); // viewport itself IS 9:16!
+    if (shortsOverlayEl) shortsOverlayEl.classList.toggle('hidden', wideViewport);
     handleResize();
     updateCaptionPreview(playTime);
   };
@@ -2878,6 +3356,8 @@ btnRecord.onclick = async () => {
           recordCamera.aspect = 1080 / 1920;
           recordCamera.updateProjectionMatrix();
         }
+
+        updateConstantScreenBubbles(recordCamera);
 
         return {
           captionWord: captionMgr.getActiveWord(t)
@@ -3139,6 +3619,8 @@ function animate(now) {
       orbit.update();
     }
 
+    updateConstantScreenBubbles(camera);
+    updatePivotMarker();
     renderer.render(scene, camera);
   }
 }

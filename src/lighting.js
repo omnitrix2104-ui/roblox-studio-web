@@ -93,6 +93,9 @@ export class LightingController {
     // Single timeline light switch events (NOT keyframes!):
     // Array<{ id, targetType: 'group'|'light', targetId, time, state: boolean }>
     this.events = [];
+    // Time-of-day animated lighting track:
+    // Array<{ id, time, exposure, ambientIntensity, sunIntensity, moonIntensity, skyHorizon, skyTop, fogDensity, hour, easing }>
+    this.lightingTrack = [];
 
     // Discovered practical lights in workspace:
     // Array<{ id, label, group, mesh, baseColor, isWindow, isNeon, pointLight, fixtureKey }>
@@ -103,6 +106,7 @@ export class LightingController {
     this._currentNeonEmissive = 0.0;
     this._currentPracticalsDefaultOn = false;
     this._eventCounter = 1;
+    this._lightKeyCounter = 1;
   }
 
   get sunElevationDeg() {
@@ -509,6 +513,111 @@ export class LightingController {
     return false;
   }
 
+  captureCurrentLightingKey(time, easing = 'linear') {
+    const hor = this.skyDome?.material?.uniforms?.uHorizon?.value || new THREE.Color(...DAY_PRESET.skyHorizon);
+    const top = this.skyDome?.material?.uniforms?.uTop?.value || new THREE.Color(...DAY_PRESET.skyTop);
+    const isNight = this.mode === 'night' || this._currentSunElevDeg < 2;
+    return {
+      id: `lk_${Date.now()}_${this._lightKeyCounter++}`,
+      time: Number(Math.max(0, time).toFixed(2)),
+      exposure: Number(this.renderer.toneMappingExposure.toFixed(3)),
+      ambientIntensity: Number(this.hemiLight.intensity.toFixed(3)),
+      sunIntensity: isNight ? 0 : Number(this.sunLight.intensity.toFixed(3)),
+      moonIntensity: isNight ? Number(this.sunLight.intensity.toFixed(3)) : 0,
+      skyHorizon: [Number(hor.r.toFixed(3)), Number(hor.g.toFixed(3)), Number(hor.b.toFixed(3))],
+      skyTop: [Number(top.r.toFixed(3)), Number(top.g.toFixed(3)), Number(top.b.toFixed(3))],
+      fogDensity: this.scene.fog?.density !== undefined ? Number(this.scene.fog.density.toFixed(4)) : 0.01,
+      hour: Number(this.hour.toFixed(2)),
+      easing: easing || 'linear'
+    };
+  }
+
+  addLightingKey(time, easing = 'linear') {
+    const key = this.captureCurrentLightingKey(time, easing);
+    const idx = this.lightingTrack.findIndex((k) => Math.abs(k.time - key.time) < 0.05);
+    if (idx >= 0) this.lightingTrack[idx] = key;
+    else {
+      this.lightingTrack.push(key);
+      this.lightingTrack.sort((a, b) => a.time - b.time);
+    }
+    return key;
+  }
+
+  deleteLightingKey(id) {
+    const idx = this.lightingTrack.findIndex((k) => k.id === id);
+    if (idx >= 0) {
+      this.lightingTrack.splice(idx, 1);
+      return true;
+    }
+    return false;
+  }
+
+  evaluateLightingTrack(time) {
+    const keys = this.lightingTrack;
+    if (!Array.isArray(keys) || keys.length === 0) return false;
+    const ease = (alpha, mode) => {
+      const a = Math.max(0, Math.min(1, alpha));
+      if (mode === 'cut' || mode === 'hold') return 0;
+      if (mode === 'ease-in') return a * a;
+      if (mode === 'ease-out') return 1 - (1 - a) * (1 - a);
+      if (mode === 'ease-in-out') return a < 0.5 ? 2 * a * a : 1 - Math.pow(-2 * a + 2, 2) / 2;
+      return a;
+    };
+
+    let k = keys[0];
+    if (keys.length === 1 || time <= keys[0].time) k = keys[0];
+    else if (time >= keys[keys.length - 1].time) k = keys[keys.length - 1];
+    else {
+      for (let i = 0; i < keys.length - 1; i++) {
+        const k0 = keys[i];
+        const k1 = keys[i + 1];
+        if (time >= k0.time && time <= k1.time) {
+          const span = Math.max(0.0001, k1.time - k0.time);
+          const e = ease((time - k0.time) / span, k0.easing || 'linear');
+          if ((k0.easing === 'cut' || k0.easing === 'hold') && time < k1.time - 0.0001) {
+            k = k0;
+          } else {
+            k = {
+              exposure: THREE.MathUtils.lerp(k0.exposure, k1.exposure, e),
+              ambientIntensity: THREE.MathUtils.lerp(k0.ambientIntensity, k1.ambientIntensity, e),
+              sunIntensity: THREE.MathUtils.lerp(k0.sunIntensity, k1.sunIntensity, e),
+              moonIntensity: THREE.MathUtils.lerp(k0.moonIntensity, k1.moonIntensity, e),
+              skyHorizon: [0, 1, 2].map((c) => THREE.MathUtils.lerp(k0.skyHorizon[c], k1.skyHorizon[c], e)),
+              skyTop: [0, 1, 2].map((c) => THREE.MathUtils.lerp(k0.skyTop[c], k1.skyTop[c], e)),
+              fogDensity: THREE.MathUtils.lerp(k0.fogDensity, k1.fogDensity, e),
+              hour: THREE.MathUtils.lerp(k0.hour ?? 13, k1.hour ?? 13, e)
+            };
+          }
+          break;
+        }
+      }
+    }
+
+    const skyHor = new THREE.Color(...k.skyHorizon);
+    const skyTop = new THREE.Color(...k.skyTop);
+    const isDayLight = k.sunIntensity >= k.moonIntensity;
+    const sunRad = (((k.hour ?? 13) - 6) / 12) * Math.PI;
+    const elevDeg = Math.sin(sunRad) * 55;
+    this._applyPresetValues({
+      sunElevDeg: isDayLight ? Math.max(6, elevDeg) : elevDeg,
+      isDayLight,
+      lightIntensity: Math.max(k.sunIntensity, k.moonIntensity),
+      lightColor: isDayLight ? new THREE.Color(...DAY_PRESET.sunColor) : new THREE.Color(...NIGHT_PRESET.moonColor),
+      lightElevDeg: isDayLight ? Math.max(8, Math.abs(elevDeg)) : NIGHT_PRESET.moonElevationDeg,
+      azimuthRad: (((k.hour ?? 13) - 6) / 12) * Math.PI * 0.8 - 0.6,
+      skyHorizon: skyHor,
+      skyTop,
+      ambientIntensity: k.ambientIntensity,
+      fogDensity: k.fogDensity,
+      exposure: k.exposure,
+      practicalsOn: elevDeg < 4.0 || !isDayLight,
+      windowEmissive: (elevDeg < 4.0 || !isDayLight) ? NIGHT_PRESET.windowEmissive : 0.0,
+      neonEmissive: (elevDeg < 4.0 || !isDayLight) ? NIGHT_PRESET.neonEmissive : 0.0
+    });
+    this.hour = k.hour ?? this.hour;
+    return true;
+  }
+
   serialize() {
     const overridesObj = {};
     for (const [k, v] of this.lightOverrides.entries()) {
@@ -520,7 +629,8 @@ export class LightingController {
       fogEnabled: this.fogEnabled,
       groupOverrides: { ...this.groupOverrides },
       lightOverrides: overridesObj,
-      events: this.events.map((e) => ({ ...e }))
+      events: this.events.map((e) => ({ ...e })),
+      lightingTrack: this.lightingTrack.map((k) => ({ ...k, skyHorizon: [...k.skyHorizon], skyTop: [...k.skyTop] }))
     };
   }
 
@@ -535,6 +645,9 @@ export class LightingController {
       });
     }
     this.events = Array.isArray(data.events) ? data.events.map((e) => ({ ...e })) : [];
+    this.lightingTrack = Array.isArray(data.lightingTrack)
+      ? data.lightingTrack.map((k) => ({ ...k, skyHorizon: [...k.skyHorizon], skyTop: [...k.skyTop] }))
+      : [];
 
     if (data.mode === 'night') this.applyNight();
     else if (data.mode === 'auto') this.applyHour(data.hour ?? 14);
