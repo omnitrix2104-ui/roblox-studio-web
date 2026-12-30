@@ -1781,6 +1781,59 @@ function renderProperties() {
     footIkWrap.append(footIkChk, document.createTextNode('Show & Enable Ankle Targets'));
     addRow('Foot IK', footIkWrap);
 
+    // Item 32: Hand IK controls (Snap Hand, Grip, Grip Radius 0.2..1.5 default 0.4)
+    const handIkWrap = document.createElement('div');
+    handIkWrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:10px;';
+    const gripRadInp = document.createElement('input');
+    gripRadInp.type = 'number';
+    gripRadInp.id = 'prop-grip-radius';
+    gripRadInp.min = '0.2'; gripRadInp.max = '1.5'; gripRadInp.step = '0.05';
+    gripRadInp.value = String(obj.userData.gripRadius ?? 0.4);
+    gripRadInp.className = 'prop-input';
+    gripRadInp.style.width = '46px';
+    gripRadInp.onchange = () => {
+      pushUndo();
+      obj.userData.gripRadius = Math.max(0.2, Math.min(1.5, parseFloat(gripRadInp.value) || 0.4));
+    };
+    const saveHandIK = (armName, targetArr) => {
+      pushUndo();
+      const rad = Math.max(0.2, Math.min(1.5, parseFloat(gripRadInp.value) || 0.4));
+      obj.userData.gripRadius = rad;
+      const cur = structuredClone(animator.getActiveRigExtras(obj, playTime).handIK || {});
+      cur[armName] = { target: targetArr, gripRadius: rad };
+      obj.userData.activeAnim = 'custom';
+      animator.addKeyframe(obj, playTime, { easing: 'linear', animState: 'custom', handIK: cur });
+      renderTimelineBar();
+      markDirty();
+    };
+    const snapHandBtn = document.createElement('button');
+    snapHandBtn.type = 'button'; snapHandBtn.id = 'btn-hand-snap';
+    snapHandBtn.className = 'tl-btn mini'; snapHandBtn.textContent = 'Snap Hand';
+    snapHandBtn.onclick = () => {
+      obj.updateMatrixWorld(true);
+      const rArm = obj.userData.limbs?.RightArm;
+      const wp = new THREE.Vector3(0, -1.65, 0);
+      if (rArm) rArm.localToWorld(wp);
+      wp.z += 0.25;
+      saveHandIK('RightArm', [Number(wp.x.toFixed(3)), Number(wp.y.toFixed(3)), Number(wp.z.toFixed(3))]);
+    };
+    const gripBtn = document.createElement('button');
+    gripBtn.type = 'button'; gripBtn.id = 'btn-hand-grip';
+    gripBtn.className = 'tl-btn mini'; gripBtn.textContent = 'Grip';
+    gripBtn.onclick = () => {
+      const prev = animator.getActiveRigExtras(obj, playTime).handIK?.RightArm;
+      const rad = Math.max(0.2, Math.min(1.5, parseFloat(gripRadInp.value) || 0.4));
+      obj.updateMatrixWorld(true);
+      const wp = new THREE.Vector3(0, -1.65, 0);
+      if (obj.userData.limbs?.RightArm) obj.userData.limbs.RightArm.localToWorld(wp);
+      saveHandIK('RightArm', prev?.target || [Number(wp.x.toFixed(3)), Number(wp.y.toFixed(3)), Number(wp.z.toFixed(3))]);
+    };
+    const grLbl = document.createElement('label');
+    grLbl.style.cssText = 'display:inline-flex;align-items:center;gap:2px;';
+    grLbl.append(document.createTextNode('Grip Radius '), gripRadInp);
+    handIkWrap.append(snapHandBtn, gripBtn, grLbl);
+    addRow('Hand IK', handIkWrap);
+
     // Per-Limb Body Colors
     const limbColorsWrap = document.createElement('div');
     limbColorsWrap.style.display = 'grid';
@@ -2768,6 +2821,24 @@ function applyFootIKForRig(rig, footIK) {
   }
 }
 
+function applyHandIKForRig(rig, handIK) {
+  if (!rig?.userData?.limbs || !handIK) return;
+  rig.updateMatrixWorld(true);
+  for (const armName of ['LeftArm', 'RightArm']) {
+    const info = handIK[armName];
+    if (!info || !Array.isArray(info.target)) continue;
+    const arm = rig.userData.limbs[armName];
+    if (!arm || !arm.parent) continue;
+    arm.getWorldPosition(_ikHipWorld);
+    _ikTargetWorld.fromArray(info.target);
+    arm.parent.getWorldQuaternion(_ikParentQuat);
+    _ikLocalDir.subVectors(_ikTargetWorld, _ikHipWorld).normalize();
+    _ikLocalDir.applyQuaternion(_ikParentQuat.invert());
+    _ikDelta.setFromUnitVectors(_ikDown, _ikLocalDir);
+    arm.quaternion.copy(_ikDelta);
+  }
+}
+
 // --- Frame Evaluation (Timeline + Rigs + Time-of-Day + Practical Events) ---
 function evaluateSceneAt(time) {
   const evalTime = stepped15Fps ? Math.floor(time * 15) / 15 : time;
@@ -2783,6 +2854,7 @@ function evaluateSceneAt(time) {
     if (child.userData?.isR6Rig) {
       const extras = animator.getActiveRigExtras(child, evalTime);
       if (extras.footIK) applyFootIKForRig(child, extras.footIK);
+      if (extras.handIK) applyHandIKForRig(child, extras.handIK);
     }
   });
 
