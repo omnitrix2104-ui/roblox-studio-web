@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Roblox Studio Web — World &amp; Shorts Animator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='6' width='20' height='20' rx='4' transform='rotate(12 16 16)' fill='%2300a2ff' stroke='%2366ccff' stroke-width='2'/%3E%3C/svg%3E" />
-  <script type="module" crossorigin src="./assets/index-DPg3vzcG.js"></script>
+  <script type="module" crossorigin src="./assets/index-CM94MtO3.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-egm_CU2h.css">
 </head>
 <body>
@@ -580,6 +580,16 @@
               <label class="tl-inline-label" title="Linear Fog End (40 to 500 studs)">
                 End
                 <input type="number" id="light-fog-end" class="tl-num-input" min="40" max="500" step="5" value="160" style="width:54px" />
+              </label>
+              <label class="tl-inline-label" title="Viewport Preview Buffer Resolution (export stays 1080x1920)">
+                Render Resolution
+                <select id="render-resolution-select" class="tl-select" style="width:74px">
+                  <option value="Auto" selected>Auto</option>
+                  <option value="720">720</option>
+                  <option value="1080">1080</option>
+                  <option value="1440">1440</option>
+                  <option value="2160">2160</option>
+                </select>
               </label>
             </div>
             <div id="lights-panel-body" class="dock-list lights-grid"></div>
