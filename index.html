@@ -580,6 +580,40 @@
                 End
                 <input type="number" id="light-fog-end" class="tl-num-input" min="40" max="500" step="5" value="160" style="width:54px" />
               </label>
+              <label class="tl-inline-label" title="Viewport Preview Buffer Resolution (export stays 1080x1920)">
+                Render Resolution
+                <select id="render-resolution-select" class="tl-select" style="width:74px">
+                  <option value="Auto" selected>Auto</option>
+                  <option value="720">720</option>
+                  <option value="1080">1080</option>
+                  <option value="1440">1440</option>
+                  <option value="2160">2160</option>
+                </select>
+              </label>
+            </div>
+            <div class="tl-subbar" id="lighting-render-groups" style="flex-wrap:wrap;gap:6px 10px;padding:4px 8px">
+              <span style="font-weight:700;font-size:10px;color:#93c5fd">Shadows</span>
+              <label class="tl-inline-label" title="Shadow Map Quality">
+                Quality
+                <select id="shadow-quality-select" class="tl-select" style="width:66px">
+                  <option value="Off">Off</option>
+                  <option value="1024">1024</option>
+                  <option value="2048" selected>2048</option>
+                  <option value="4096">4096</option>
+                </select>
+              </label>
+              <label class="tl-inline-label" title="Shadow Softness (0 sharp to 1 feathered)">
+                Softness
+                <input type="number" id="shadow-softness-input" class="tl-num-input" min="0" max="1" step="0.05" value="0.5" style="width:50px" />
+              </label>
+              <label class="tl-inline-label" title="Shadow Bias (-0.01 to 0.01)">
+                Bias
+                <input type="number" id="shadow-bias-input" class="tl-num-input" min="-0.01" max="0.01" step="0.0001" value="-0.0005" style="width:64px" />
+              </label>
+              <label class="tl-inline-label" title="Shadow Normal Bias (0 to 0.2)">
+                Normal Bias
+                <input type="number" id="shadow-normal-bias-input" class="tl-num-input" min="0" max="0.2" step="0.005" value="0.02" style="width:54px" />
+              </label>
             </div>
             <div id="lights-panel-body" class="dock-list lights-grid"></div>
           </div>

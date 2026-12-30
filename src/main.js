@@ -191,6 +191,7 @@ const lightingCtrl = new LightingController({ scene, renderer, sunLight, hemiLig
 
 // --- State ---
 let stepped15Fps = false;
+let renderResolution = 'Auto';
 let namedPoses = structuredClone(DEFAULT_NAMED_POSES);
 const shotThumbs = new Map(); // shot.id -> dataURL (9:16 PNG)
 
@@ -685,7 +686,8 @@ function captureSnapshot() {
     stepped15Fps,
     lighting: lightingCtrl.serialize(),
     render: {
-      toneMapping: lightingCtrl.toneMapping
+      toneMapping: lightingCtrl.toneMapping,
+      resolution: renderResolution
     },
     poses: structuredClone(namedPoses),
     items: workspace.children.map((obj) => serializeObjectNode(obj)),
@@ -773,6 +775,14 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
     if (stepChk) stepChk.checked = stepped15Fps;
   }
   lightingCtrl.scanPracticals();
+  if (data.render?.resolution) {
+    renderResolution = ['Auto', '720', '1080', '1440', '2160'].includes(String(data.render.resolution))
+      ? String(data.render.resolution)
+      : 'Auto';
+    const resSel = document.getElementById('render-resolution-select');
+    if (resSel) resSel.value = renderResolution;
+    handleResize();
+  }
   if (data.lighting) {
     lightingCtrl.deserialize(data.lighting, data.render || null);
     syncLightingReadout();
@@ -3993,6 +4003,16 @@ function initStarterScene() {
 initStarterScene();
 checkAutosaveOnBoot();
 
+const renderResSel = document.getElementById('render-resolution-select');
+if (renderResSel) {
+  renderResSel.value = renderResolution;
+  renderResSel.onchange = () => {
+    pushUndo();
+    renderResolution = renderResSel.value;
+    handleResize();
+  };
+}
+
 // --- Resize & Render Loop ---
 function handleResize() {
   if (recorder.isRecording) return; // keep renderer locked at native 1080x1920 while recording!
@@ -4015,9 +4035,19 @@ function handleResize() {
     }
   }
   if (w > 0 && h > 0) {
-    camera.aspect = w / h;
+    const maxTex = Math.min(4096, renderer.capabilities?.maxTextureSize || 4096);
+    const desiredW = renderResolution === 'Auto' ? Math.max(1080, Math.round(w)) : (Number(renderResolution) || 1080);
+    const bufW = Math.min(maxTex, Math.max(1, Math.round(desiredW)));
+    const bufH = wideViewport
+      ? Math.min(maxTex, Math.max(1, Math.round(bufW * (h / w))))
+      : Math.min(maxTex, Math.round(bufW * (16 / 9)));
+    camera.aspect = wideViewport ? (w / h) : (bufW / bufH);
     camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.setSize(w, h, false);
+    // Explicitly size preview buffer (export stays fixed 1080x1920)
+    renderer.setPixelRatio(1);
+    renderer.setSize(bufW, bufH, false);
   }
 }
 window.addEventListener('resize', handleResize);
