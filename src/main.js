@@ -5,8 +5,9 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { BRICK_COLORS, createStudTexture, createTextBubbleTexture, createSpawnDecalTexture, createSignTexture } from './textures.js';
-import { createRobloxPart, createRobloxMaterial, createTextBubble } from './parts.js';
+import { createRobloxPart, createRobloxMaterial, createTextBubble, MATERIAL_TYPES, MATERIAL_DEFAULTS } from './parts.js';
 import {
   createR6Rig,
   applyR6PresetAnimation,
@@ -233,13 +234,6 @@ function rebuildSkyEnvironment() {
   scene.environment = _envRT.texture;
   scene.environmentIntensity = Math.max(0, Math.min(3, Number(envSettings.intensity ?? 1.0)));
 }
-const MATERIAL_DEFAULTS = {
-  Plastic: { roughness: 0.55, metalness: 0.0 },
-  SmoothPlastic: { roughness: 0.28, metalness: 0.0 },
-  Neon: { roughness: 0.25, metalness: 0.0 },
-  Metal: { roughness: 0.35, metalness: 0.85 },
-  Glass: { roughness: 0.1, metalness: 0.0 }
-};
 
 // Fast, deterministic Contact AO decals under grounded objects & rigs (0 extra scene passes).
 // A character at y=0 gets a soft 0.5–1.5 stud contact band; anything >= 2.5 studs up shows none.
@@ -838,6 +832,9 @@ function deserializeObjectNode(it) {
     }
     if (obj.userData.texture?.dataUrl || obj.userData.normalMap?.dataUrl || obj.userData.roughnessMap?.dataUrl) {
       applyPartMaps(obj);
+    }
+    if (obj.userData.materialType === 'Mirror') {
+      syncMirrorReflector(obj);
     }
     if (it.isSpawnLocation || it.className === 'SpawnLocation') {
       const decalMat = new THREE.MeshStandardMaterial({
@@ -1896,7 +1893,7 @@ function renderProperties() {
   if (obj.isMesh && obj.userData?.shape !== 'TextBubble') {
     const matSel = document.createElement('select');
     matSel.className = 'prop-select';
-    ['Plastic', 'SmoothPlastic', 'Neon', 'Metal', 'Glass'].forEach((m) => {
+    MATERIAL_TYPES.forEach((m) => {
       const opt = document.createElement('option');
       opt.value = m;
       opt.textContent = m;
@@ -2175,6 +2172,31 @@ function applyPartMaps(obj) {
   mat.needsUpdate = true;
 }
 
+function syncMirrorReflector(obj) {
+  if (!obj || !obj.isMesh) return;
+  const existing = obj.children.find((c) => c.userData?.isMirrorReflector);
+  if (obj.userData?.materialType !== 'Mirror') {
+    if (existing) {
+      if (existing.dispose) existing.dispose();
+      obj.remove(existing);
+    }
+    return;
+  }
+  if (!existing) {
+    const rw = Math.min(1024, Math.max(256, Math.round((renderer.domElement.width || 1080) * 0.5)));
+    const rh = Math.min(1024, Math.max(256, Math.round((renderer.domElement.height || 1920) * 0.5)));
+    const refl = new Reflector(new THREE.PlaneGeometry(1, 1), {
+      clipBias: 0.003,
+      textureWidth: rw,
+      textureHeight: rh,
+      color: 0xffffff
+    });
+    refl.position.set(0, 0, 0.506);
+    refl.userData = { isMirrorReflector: true };
+    obj.add(refl);
+  }
+}
+
 function applyMaterialUpdate(obj) {
   const color = obj.userData.brickColor || '#A3A2A5';
   const matType = obj.userData.materialType || 'Plastic';
@@ -2186,6 +2208,7 @@ function applyMaterialUpdate(obj) {
   if (obj.userData.texture?.dataUrl || obj.userData.normalMap?.dataUrl || obj.userData.roughnessMap?.dataUrl) {
     applyPartMaps(obj);
   }
+  syncMirrorReflector(obj);
 }
 
 // --- Spawn & Edit Helpers ---

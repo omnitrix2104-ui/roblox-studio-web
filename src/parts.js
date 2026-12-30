@@ -53,6 +53,83 @@ function createCornerWedgeGeometry() {
   return geo;
 }
 
+export const MATERIAL_TYPES = [
+  'Plastic', 'SmoothPlastic', 'Neon', 'Metal', 'Glass',
+  'Wood', 'Concrete', 'Brick', 'Fabric', 'Grass', 'Sand',
+  'Ice', 'Forcefield', 'Mirror'
+];
+
+export const MATERIAL_DEFAULTS = {
+  Plastic: { roughness: 0.55, metalness: 0.0 },
+  SmoothPlastic: { roughness: 0.28, metalness: 0.0 },
+  Neon: { roughness: 0.25, metalness: 0.0 },
+  Metal: { roughness: 0.35, metalness: 0.85 },
+  Glass: { roughness: 0.1, metalness: 0.0 },
+  Wood: { roughness: 0.7, metalness: 0.0 },
+  Concrete: { roughness: 0.9, metalness: 0.0 },
+  Brick: { roughness: 0.85, metalness: 0.0 },
+  Fabric: { roughness: 0.95, metalness: 0.0 },
+  Grass: { roughness: 0.9, metalness: 0.0 },
+  Sand: { roughness: 0.95, metalness: 0.0 },
+  Ice: { roughness: 0.1, metalness: 0.0 },
+  Forcefield: { roughness: 0.2, metalness: 0.0 },
+  Mirror: { roughness: 0.02, metalness: 1.0 }
+};
+
+const _matTileCache = new Map();
+function getSubtleSurfaceTile(kind) {
+  if (_matTileCache.has(kind)) return _matTileCache.get(kind);
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#EAEAEA';
+  ctx.fillRect(0, 0, 128, 128);
+  if (kind === 'Wood') {
+    for (let y = 0; y < 128; y += 16) {
+      ctx.fillStyle = y % 32 === 0 ? '#DFDFDF' : '#EDEDED';
+      ctx.fillRect(0, y, 128, 15);
+      ctx.fillStyle = '#CECECE';
+      ctx.fillRect(0, y + 15, 128, 1);
+    }
+  } else if (kind === 'Brick') {
+    for (let r = 0; r < 4; r++) {
+      const y = r * 32;
+      const off = (r % 2) * 32;
+      ctx.fillStyle = '#D5D5D5';
+      ctx.fillRect(0, y, 128, 3);
+      for (let x = -32; x < 160; x += 64) {
+        ctx.fillStyle = ((x + r * 17) & 32) ? '#EFEFEF' : '#E2E2E2';
+        ctx.fillRect(x + off + 2, y + 3, 60, 29);
+      }
+    }
+  } else if (kind === 'Fabric') {
+    for (let y = 0; y < 128; y += 4) {
+      ctx.fillStyle = y % 8 === 0 ? '#E3E3E3' : '#EFEFEF';
+      ctx.fillRect(0, y, 128, 2);
+    }
+    for (let x = 0; x < 128; x += 8) {
+      ctx.fillStyle = 'rgba(0,0,0,0.05)';
+      ctx.fillRect(x, 0, 2, 128);
+    }
+  } else {
+    // Concrete / Grass / Sand subtle low-contrast speckle (<=18% contrast)
+    let s = kind.charCodeAt(0) * 97 + kind.length * 31;
+    const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+    for (let i = 0; i < 420; i++) {
+      const v = Math.round(218 + rnd() * 30);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      const sz = kind === 'Concrete' ? 6 : 3;
+      ctx.fillRect(Math.floor(rnd() * 128), Math.floor(rnd() * 128), sz, sz);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _matTileCache.set(kind, tex);
+  return tex;
+}
+
 export function createRobloxMaterial(colorHex = '#A3A2A5', materialType = 'Plastic', transparency = 0, studRepeat = [2, 2]) {
   const color = new THREE.Color(colorHex);
   const opacity = Math.max(0.05, 1 - transparency);
@@ -80,6 +157,40 @@ export function createRobloxMaterial(colorHex = '#A3A2A5', materialType = 'Plast
     });
   }
 
+  if (materialType === 'Ice') {
+    return new THREE.MeshPhysicalMaterial({
+      color,
+      roughness: 0.1,
+      metalness: 0.0,
+      transmission: 0.6,
+      thickness: 0.5,
+      transparent: true,
+      opacity: 0.75
+    });
+  }
+
+  if (materialType === 'Forcefield') {
+    return new THREE.MeshStandardMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 0.9,
+      roughness: 0.2,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.4
+    });
+  }
+
+  if (materialType === 'Mirror') {
+    return new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#F2F4F8'),
+      roughness: 0.02,
+      metalness: 1.0,
+      transparent: false,
+      opacity: 1.0
+    });
+  }
+
   if (materialType === 'Metal') {
     return new THREE.MeshStandardMaterial({
       color,
@@ -95,6 +206,21 @@ export function createRobloxMaterial(colorHex = '#A3A2A5', materialType = 'Plast
       color,
       roughness: 0.28,
       metalness: 0.0,
+      transparent,
+      opacity
+    });
+  }
+
+  if (['Wood', 'Concrete', 'Brick', 'Fabric', 'Grass', 'Sand'].includes(materialType)) {
+    const md = MATERIAL_DEFAULTS[materialType];
+    const tex = getSubtleSurfaceTile(materialType).clone();
+    tex.repeat.set(Math.max(1, Math.round(studRepeat[0] / 2)), Math.max(1, Math.round(studRepeat[1] / 2)));
+    tex.needsUpdate = true;
+    return new THREE.MeshStandardMaterial({
+      color,
+      map: tex,
+      roughness: md.roughness,
+      metalness: md.metalness,
       transparent,
       opacity
     });
