@@ -208,6 +208,101 @@ let bloomSettings = {
   strength: 0.6,
   radius: 0.4
 };
+let aoSettings = {
+  enabled: true,
+  strength: 0.8,
+  radius: 1.0
+};
+
+// Fast, deterministic Contact AO decals under grounded objects & rigs (0 extra scene passes).
+// A character at y=0 gets a soft 0.5–1.5 stud contact band; anything >= 2.5 studs up shows none.
+const contactAOGroup = new THREE.Group();
+contactAOGroup.name = '__ContactAOGroup';
+contactAOGroup.userData = { isHelper: true };
+scene.add(contactAOGroup);
+const _aoPool = [];
+const _aoBox = new THREE.Box3();
+const _aoSize = new THREE.Vector3();
+const _aoCenter = new THREE.Vector3();
+let _aoTex = null;
+function getContactAOTexture() {
+  if (_aoTex) return _aoTex;
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
+  g.addColorStop(0.0, 'rgba(0,0,0,0.92)');
+  g.addColorStop(0.42, 'rgba(0,0,0,0.58)');
+  g.addColorStop(0.75, 'rgba(0,0,0,0.18)');
+  g.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  _aoTex = new THREE.CanvasTexture(c);
+  return _aoTex;
+}
+const _aoPlaneGeo = new THREE.PlaneGeometry(1, 1);
+_aoPlaneGeo.rotateX(-Math.PI / 2);
+
+function updateContactAO() {
+  const active = Boolean(aoSettings.enabled && aoSettings.strength > 0.001 && aoSettings.radius > 0.001);
+  if (!active) {
+    contactAOGroup.visible = false;
+    return;
+  }
+  contactAOGroup.visible = true;
+  let used = 0;
+  const maxHeight = 2.5;
+  const spread = Math.max(0.1, aoSettings.radius) * 1.6;
+  const strength = Math.max(0, Math.min(2, aoSettings.strength));
+
+  const list = workspace.children;
+  for (let i = 0; i < list.length; i++) {
+    const obj = list[i];
+    if (!obj || !obj.visible) continue;
+    const nm = (obj.name || '').toLowerCase();
+    if (nm.includes('baseplate') || nm.includes('ground') || nm.includes('road') || nm.includes('sidewalk') || nm.includes('streetkit')) continue;
+    if (obj.userData?.isTextBubble || obj.userData?.isSceneKit) continue;
+
+    _aoBox.setFromObject(obj);
+    if (_aoBox.isEmpty()) continue;
+    _aoBox.getSize(_aoSize);
+    _aoBox.getCenter(_aoCenter);
+    // Skip very large flat ground slabs
+    if (_aoSize.x > 60 || _aoSize.z > 60) continue;
+    const heightAboveGround = Math.max(0, _aoBox.min.y);
+    if (heightAboveGround >= maxHeight) continue;
+
+    const fade = 1 - heightAboveGround / maxHeight;
+    const opacity = Math.min(0.92, 0.52 * strength * fade * fade);
+    if (opacity < 0.01) continue;
+
+    let quad = _aoPool[used];
+    if (!quad) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: getContactAOTexture(),
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
+      });
+      quad = new THREE.Mesh(_aoPlaneGeo, mat);
+      quad.renderOrder = 1;
+      contactAOGroup.add(quad);
+      _aoPool.push(quad);
+    }
+    quad.visible = true;
+    quad.position.set(_aoCenter.x, 0.02 + (used % 4) * 0.001, _aoCenter.z);
+    quad.scale.set(Math.max(1.0, _aoSize.x) + spread, 1, Math.max(1.0, _aoSize.z) + spread);
+    quad.material.opacity = opacity;
+    used++;
+  }
+  for (let i = used; i < _aoPool.length; i++) {
+    _aoPool[i].visible = false;
+  }
+}
+
 let postComposer = null;
 let postRenderPass = null;
 let postBloomPass = null;
@@ -244,6 +339,7 @@ function ensurePostComposer(cam, w, h) {
 }
 
 function renderWithPost(cam, w, h) {
+  updateContactAO();
   if (!bloomSettings.enabled) {
     renderer.render(scene, cam);
     return;
@@ -757,7 +853,8 @@ function captureSnapshot() {
       toneMapping: lightingCtrl.toneMapping,
       resolution: renderResolution,
       shadows: { ...shadowSettings },
-      bloom: { ...bloomSettings }
+      bloom: { ...bloomSettings },
+      ao: { ...aoSettings }
     },
     poses: structuredClone(namedPoses),
     items: workspace.children.map((obj) => serializeObjectNode(obj)),
@@ -872,6 +969,15 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
       radius: Math.max(0, Math.min(1, Number(rb.radius ?? 0.4)))
     };
     syncBloomUI();
+  }
+  if (data.render?.ao && typeof data.render.ao === 'object') {
+    const ra = data.render.ao;
+    aoSettings = {
+      enabled: ra.enabled !== undefined ? Boolean(ra.enabled) : true,
+      strength: Math.max(0, Math.min(2, Number(ra.strength ?? 0.8))),
+      radius: Math.max(0, Math.min(4, Number(ra.radius ?? 1.0)))
+    };
+    syncAoUI();
   }
   if (data.lighting) {
     lightingCtrl.deserialize(data.lighting, data.render || null);
@@ -4261,6 +4367,31 @@ const _bindBloomNum = (id, key, min, max) => {
 _bindBloomNum('bloom-threshold-input', 'threshold', 0, 4);
 _bindBloomNum('bloom-strength-input', 'strength', 0, 3);
 _bindBloomNum('bloom-radius-input', 'radius', 0, 1);
+
+function syncAoUI() {
+  const en = document.getElementById('ao-enabled-chk');
+  const st = document.getElementById('ao-strength-input');
+  const rd = document.getElementById('ao-radius-input');
+  if (en) en.checked = Boolean(aoSettings.enabled);
+  if (st) st.value = String(aoSettings.strength);
+  if (rd) rd.value = String(aoSettings.radius);
+}
+syncAoUI();
+const _aoChk = document.getElementById('ao-enabled-chk');
+if (_aoChk) _aoChk.onchange = () => { pushUndo(); aoSettings.enabled = _aoChk.checked; };
+const _bindAoNum = (id, key, min, max) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('input', () => {
+    aoSettings[key] = Math.max(min, Math.min(max, parseFloat(el.value) || 0));
+  });
+  el.addEventListener('change', () => {
+    pushUndo();
+    aoSettings[key] = Math.max(min, Math.min(max, parseFloat(el.value) || 0));
+  });
+};
+_bindAoNum('ao-strength-input', 'strength', 0, 2);
+_bindAoNum('ao-radius-input', 'radius', 0, 4);
 
 const renderResSel = document.getElementById('render-resolution-select');
 if (renderResSel) {
