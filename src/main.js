@@ -661,6 +661,7 @@ function serializeObjectNode(obj) {
     limbColors: obj.userData?.limbColors ? { ...obj.userData.limbColors } : null,
     limbPose: obj.userData?.isR6Rig ? captureRigPose(obj) : null,
     activeAnim: obj.userData?.activeAnim || 'idle',
+    blendTime: obj.userData?.isR6Rig ? Number(obj.userData.blendTime ?? 0.25) : undefined,
     customShirtDataUrl: obj.userData?.customShirtDataUrl || null,
     customPantsDataUrl: obj.userData?.customPantsDataUrl || null,
     customFaceDataUrl: obj.userData?.customFaceDataUrl || null,
@@ -737,6 +738,7 @@ function deserializeObjectNode(it) {
   if (it.isR6Rig) {
     obj = createR6Rig(it.rigPreset || 'Noob', it.position || [0, 0, 0]);
     obj.userData.activeAnim = it.activeAnim || 'idle';
+    obj.userData.blendTime = it.blendTime !== undefined ? Math.max(0, Math.min(2, Number(it.blendTime))) : 0.25;
     // Restore saved limb pose BEFORE activeAnim so posed rigs never snap back on reload!
     if (it.limbPose?.jointRotations) {
       applyRigPose(obj, it.limbPose);
@@ -1657,6 +1659,26 @@ function renderProperties() {
       }
     };
     addRow('R6 Clip', animSel);
+
+    // Item 33: Blend (s) control under anim clip dropdown (0..2, default 0.25, step 0.05)
+    const blendInp = document.createElement('input');
+    blendInp.type = 'number';
+    blendInp.id = 'prop-blend-time';
+    blendInp.className = 'prop-input';
+    blendInp.min = '0'; blendInp.max = '2'; blendInp.step = '0.05';
+    blendInp.value = String(obj.userData.blendTime ?? 0.25);
+    blendInp.oninput = () => {
+      obj.userData.blendTime = Math.max(0, Math.min(2, parseFloat(blendInp.value) || 0));
+    };
+    blendInp.onchange = () => {
+      pushUndo();
+      obj.userData.blendTime = Math.max(0, Math.min(2, parseFloat(blendInp.value) || 0));
+      const existing = animator.getKeyframesFor(obj);
+      const curK = existing.find((k) => Math.abs(k.time - playTime) < 0.03);
+      if (curK) curK.blendTime = obj.userData.blendTime;
+      markDirty();
+    };
+    addRow('Blend (s)', blendInp);
 
     // Reusable Named Poses (sit, grip, wave, look-left + user saved poses)
     const poseWrap = document.createElement('div');
@@ -2839,6 +2861,40 @@ function applyHandIKForRig(rig, handIK) {
   }
 }
 
+const _rigBlendState = new Map();
+const _blendTmpQ = new THREE.Quaternion();
+function _blendRigClipIfSwitching(rig, evalTime) {
+  if (!rig?.userData?.limbs) return;
+  const curAnim = rig.userData.activeAnim || 'idle';
+  const blendSec = Math.max(0, Math.min(2, Number(rig.userData.blendTime ?? 0.25)));
+  const st = _rigBlendState.get(rig.uuid);
+  if (!st) {
+    const snap = {};
+    Object.entries(rig.userData.limbs).forEach(([k, l]) => { snap[k] = l.quaternion.clone(); });
+    _rigBlendState.set(rig.uuid, { anim: curAnim, lastPose: snap, switchTime: -99, fromPose: null });
+    return;
+  }
+  if (st.anim !== curAnim) {
+    st.anim = curAnim;
+    st.switchTime = evalTime;
+    st.fromPose = Object.fromEntries(Object.entries(st.lastPose).map(([k, q]) => [k, q.clone()]));
+  }
+  const dt = evalTime - st.switchTime;
+  if (st.fromPose && blendSec > 0.001 && dt >= 0 && dt < blendSec) {
+    const alpha = Math.max(0, Math.min(1, dt / blendSec));
+    const smooth = alpha * alpha * (3 - 2 * alpha);
+    Object.entries(rig.userData.limbs).forEach(([k, l]) => {
+      if (st.fromPose[k]) {
+        _blendTmpQ.copy(l.quaternion);
+        l.quaternion.slerpQuaternions(st.fromPose[k], _blendTmpQ, smooth);
+      }
+    });
+  }
+  Object.entries(rig.userData.limbs).forEach(([k, l]) => {
+    st.lastPose[k] = l.quaternion.clone();
+  });
+}
+
 // --- Frame Evaluation (Timeline + Rigs + Time-of-Day + Practical Events) ---
 function evaluateSceneAt(time) {
   const evalTime = stepped15Fps ? Math.floor(time * 15) / 15 : time;
@@ -2850,6 +2906,7 @@ function evaluateSceneAt(time) {
   workspace.children.forEach((child) => {
     if (child.userData?.isR6Rig && !animator.hasAnyTrackForRig(child)) {
       applyR6PresetAnimation(child, evalTime, getSkipLimbsForRig(child));
+      _blendRigClipIfSwitching(child, evalTime);
     }
     if (child.userData?.isR6Rig) {
       const extras = animator.getActiveRigExtras(child, evalTime);
