@@ -565,6 +565,21 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
     mesh.receiveShadow = true;
     mesh.userData = { redirectSelect: pivot };
     pivot.add(mesh);
+
+    // Item 31: Foot IK ankle target sphere (0.6 stud diameter at local (0, -2.0, 0), world y=0 standing)
+    const footName = name === 'LeftLeg' ? 'LeftFoot' : 'RightFoot';
+    const footSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, wireframe: true, transparent: true, opacity: 0.85, depthTest: false })
+    );
+    footSphere.name = footName;
+    footSphere.position.set(0, -2.0, 0);
+    footSphere.visible = false;
+    footSphere.userData = { isFootTarget: true, isHelper: true, redirectSelect: pivot };
+    pivot.add(footSphere);
+    rig.userData.footTargets = rig.userData.footTargets || {};
+    rig.userData.footTargets[footName] = footSphere;
+
     torso.add(pivot);
     rig.userData.limbs[name] = pivot;
   };

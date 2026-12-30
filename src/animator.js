@@ -92,7 +92,12 @@ export class KeyframeAnimator {
       visible,
       jointRotations,
       torsoY,
-      headY
+      headY,
+      footIK: options.footIK !== undefined ? structuredClone(options.footIK) : (existingIdx >= 0 ? list[existingIdx].footIK : undefined),
+      handIK: options.handIK !== undefined ? structuredClone(options.handIK) : (existingIdx >= 0 ? list[existingIdx].handIK : undefined),
+      blendTime: options.blendTime !== undefined ? Number(options.blendTime) : (existingIdx >= 0 ? list[existingIdx].blendTime : undefined),
+      lookAt: options.lookAt !== undefined ? structuredClone(options.lookAt) : (existingIdx >= 0 ? list[existingIdx].lookAt : undefined),
+      faceWeights: options.faceWeights !== undefined ? structuredClone(options.faceWeights) : (existingIdx >= 0 ? list[existingIdx].faceWeights : undefined)
     };
 
     let resultIndex;
@@ -369,6 +374,11 @@ export class KeyframeAnimator {
             entry.torsoY = k.torsoY;
             entry.headY = k.headY;
           }
+          if (k.footIK) entry.footIK = structuredClone(k.footIK);
+          if (k.handIK) entry.handIK = structuredClone(k.handIK);
+          if (k.blendTime !== undefined) entry.blendTime = Number(k.blendTime);
+          if (k.lookAt) entry.lookAt = structuredClone(k.lookAt);
+          if (k.faceWeights) entry.faceWeights = structuredClone(k.faceWeights);
           return entry;
         })
       });
@@ -376,6 +386,24 @@ export class KeyframeAnimator {
     return {
       duration: this.duration,
       tracks: serializedTracks
+    };
+  }
+
+  getActiveRigExtras(rig, time) {
+    if (!rig) return {};
+    const list = this.tracks.get(rig.uuid);
+    if (!list || list.length === 0) return {};
+    let k = list[0];
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].time <= time + 0.001) k = list[i];
+      else break;
+    }
+    return {
+      footIK: k.footIK || null,
+      handIK: k.handIK || null,
+      blendTime: k.blendTime,
+      lookAt: k.lookAt || null,
+      faceWeights: k.faceWeights || null
     };
   }
 
@@ -400,7 +428,12 @@ export class KeyframeAnimator {
         visible: k.visible !== undefined ? Boolean(k.visible) : true,
         jointRotations: k.jointRotations ? Object.fromEntries(Object.entries(k.jointRotations).map(([jn, q]) => [jn, [...q]])) : null,
         torsoY: k.torsoY ?? null,
-        headY: k.headY ?? null
+        headY: k.headY ?? null,
+        footIK: k.footIK ? structuredClone(k.footIK) : undefined,
+        handIK: k.handIK ? structuredClone(k.handIK) : undefined,
+        blendTime: k.blendTime !== undefined ? Number(k.blendTime) : undefined,
+        lookAt: k.lookAt ? structuredClone(k.lookAt) : undefined,
+        faceWeights: k.faceWeights ? structuredClone(k.faceWeights) : undefined
       }));
       list.sort((a, b) => a.time - b.time);
       this.tracks.set(obj.uuid, list);

@@ -1764,6 +1764,23 @@ function renderProperties() {
     hairWrap.append(hairSel, hairCol, hairRm);
     addRow('Hair', hairWrap);
 
+    // Item 31: Foot IK toggle (default off) — shows 0.6 stud LeftFoot/RightFoot ankle spheres
+    const footIkWrap = document.createElement('label');
+    footIkWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;';
+    const footIkChk = document.createElement('input');
+    footIkChk.type = 'checkbox';
+    footIkChk.id = 'prop-foot-ik-chk';
+    footIkChk.checked = Boolean(obj.userData.footIKEnabled);
+    footIkChk.onchange = () => {
+      pushUndo();
+      obj.userData.footIKEnabled = footIkChk.checked;
+      if (obj.userData.footTargets) {
+        Object.values(obj.userData.footTargets).forEach((s) => { s.visible = footIkChk.checked; });
+      }
+    };
+    footIkWrap.append(footIkChk, document.createTextNode('Show & Enable Ankle Targets'));
+    addRow('Foot IK', footIkWrap);
+
     // Per-Limb Body Colors
     const limbColorsWrap = document.createElement('div');
     limbColorsWrap.style.display = 'grid';
@@ -2722,6 +2739,35 @@ function updateCaptionPreview(time) {
   document.getElementById('caption-preview-layer').classList.toggle('shorts-active', shortsMode);
 }
 
+const _ikHipWorld = new THREE.Vector3();
+const _ikTargetWorld = new THREE.Vector3();
+const _ikDown = new THREE.Vector3(0, -1, 0);
+const _ikLocalDir = new THREE.Vector3();
+const _ikParentQuat = new THREE.Quaternion();
+const _ikDelta = new THREE.Quaternion();
+
+function applyFootIKForRig(rig, footIK) {
+  if (!rig?.userData?.limbs || !footIK) return;
+  const pairs = [
+    ['LeftFoot', 'LeftLeg'],
+    ['RightFoot', 'RightLeg']
+  ];
+  rig.updateMatrixWorld(true);
+  for (const [footName, legName] of pairs) {
+    const info = footIK[footName];
+    if (!info || !info.pinned || !Array.isArray(info.pos)) continue;
+    const leg = rig.userData.limbs[legName];
+    if (!leg || !leg.parent) continue;
+    leg.getWorldPosition(_ikHipWorld);
+    _ikTargetWorld.fromArray(info.pos);
+    leg.parent.getWorldQuaternion(_ikParentQuat);
+    _ikLocalDir.subVectors(_ikTargetWorld, _ikHipWorld).normalize();
+    _ikLocalDir.applyQuaternion(_ikParentQuat.invert());
+    _ikDelta.setFromUnitVectors(_ikDown, _ikLocalDir);
+    leg.quaternion.copy(_ikDelta);
+  }
+}
+
 // --- Frame Evaluation (Timeline + Rigs + Time-of-Day + Practical Events) ---
 function evaluateSceneAt(time) {
   const evalTime = stepped15Fps ? Math.floor(time * 15) / 15 : time;
@@ -2733,6 +2779,10 @@ function evaluateSceneAt(time) {
   workspace.children.forEach((child) => {
     if (child.userData?.isR6Rig && !animator.hasAnyTrackForRig(child)) {
       applyR6PresetAnimation(child, evalTime, getSkipLimbsForRig(child));
+    }
+    if (child.userData?.isR6Rig) {
+      const extras = animator.getActiveRigExtras(child, evalTime);
+      if (extras.footIK) applyFootIKForRig(child, extras.footIK);
     }
   });
 
@@ -4820,6 +4870,42 @@ if (crowdScatterBtn) {
     markDirty();
   };
 }
+
+// Item 31: Foot IK Plant / Release buttons on Timeline subbar
+const _getSelectedRigAndFoot = () => {
+  if (!selectedObject) return { rig: null, footName: 'LeftFoot' };
+  if (selectedObject.userData?.isRobloxLimb && selectedObject.userData?.parentRig) {
+    const fn = selectedObject.name === 'RightLeg' ? 'RightFoot' : 'LeftFoot';
+    return { rig: selectedObject.userData.parentRig, footName: fn };
+  }
+  if (selectedObject.userData?.isR6Rig) {
+    return { rig: selectedObject, footName: 'LeftFoot' };
+  }
+  return { rig: null, footName: 'LeftFoot' };
+};
+const _setFootPin = (pinned) => {
+  const { rig, footName } = _getSelectedRigAndFoot();
+  if (!rig) return;
+  const target = rig.userData.footTargets?.[footName];
+  if (!target) return;
+  pushUndo();
+  rig.updateMatrixWorld(true);
+  const wp = new THREE.Vector3();
+  target.getWorldPosition(wp);
+  const cur = structuredClone(animator.getActiveRigExtras(rig, playTime).footIK || {
+    LeftFoot: { pinned: false, pos: [0, 0, 0] },
+    RightFoot: { pinned: false, pos: [0, 0, 0] }
+  });
+  cur[footName] = { pinned, pos: [Number(wp.x.toFixed(3)), Number(wp.y.toFixed(3)), Number(wp.z.toFixed(3))] };
+  rig.userData.activeAnim = 'custom';
+  animator.addKeyframe(rig, playTime, { easing: 'linear', animState: 'custom', footIK: cur });
+  renderTimelineBar();
+  markDirty();
+};
+const footPlantBtn = document.getElementById('btn-foot-plant');
+if (footPlantBtn) footPlantBtn.onclick = () => _setFootPin(true);
+const footRelBtn = document.getElementById('btn-foot-release');
+if (footRelBtn) footRelBtn.onclick = () => _setFootPin(false);
 
 // --- Resize & Render Loop ---
 function handleResize() {
