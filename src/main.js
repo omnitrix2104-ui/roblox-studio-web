@@ -981,12 +981,20 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
   }
   if (data.lighting) {
     lightingCtrl.deserialize(data.lighting, data.render || null);
+    if (data.sky && SKY_PRESETS[data.sky]) {
+      applySkyPreset(data.sky, { recordKey: false });
+      // Keep exact user-saved lighting overrides if present
+      if (data.lighting.exposureEV !== undefined) lightingCtrl.setExposureEV(data.lighting.exposureEV);
+      if (data.lighting.fog?.density !== undefined) lightingCtrl.setFog({ density: data.lighting.fog.density });
+    } else if (data.sky) {
+      currentSky = data.sky;
+    }
     syncLightingReadout();
   } else if (data.render?.toneMapping) {
     lightingCtrl.setToneMapping(data.render.toneMapping);
     syncLightingReadout();
   } else if (data.sky) {
-    applySkyPreset(data.sky);
+    applySkyPreset(data.sky, { recordKey: false });
   }
   if (data.gridVisible !== undefined) gridHelper.visible = Boolean(data.gridVisible);
 
@@ -3813,16 +3821,23 @@ _bindLightCtrl('light-fog-start', (v) => lightingCtrl.setFog({ start: parseFloat
 _bindLightCtrl('light-fog-end', (v) => lightingCtrl.setFog({ end: parseFloat(v) }));
 syncLightingReadout();
 
-// Sky & Atmosphere (keep sunset/neon working with skyDome + linear THREE.Fog)
+// Sky & Atmosphere — 10 presets (day, night, sunset, neon + overcast, dawn, golden, storm, foggy, space)
 const SKY_PRESETS = {
-  sunset: { hor: '#e08952', top: '#3c4678', hemi: '#fed7aa', amb: 0.72, sun: '#fb923c', intensity: 1.5, fog: 0.14, expEV: 0.05 },
-  neon: { hor: '#16092a', top: '#070210', hemi: '#4c1d95', amb: 0.45, sun: '#c084fc', intensity: 0.85, fog: 0.16, expEV: 0.25 }
+  sunset: { hor: '#e08952', top: '#3c4678', hemi: '#fed7aa', amb: 0.72, sun: '#fb923c', intensity: 1.5, elev: 10, hour: 18.2, fog: 0.14, expEV: 0.05, practicals: true },
+  neon: { hor: '#16092a', top: '#070210', hemi: '#4c1d95', amb: 0.45, sun: '#c084fc', intensity: 0.85, elev: 35, hour: 23.0, fog: 0.16, expEV: 0.25, practicals: true },
+  overcast: { hor: '#B9BEC6', top: '#8F97A3', hemi: '#B9BEC6', amb: 0.90, sun: '#DCE0E6', intensity: 1.0, elev: 60, hour: 12.5, fog: 0.16, expEV: Math.log2(1.05), practicals: false },
+  dawn: { hor: '#F0A98C', top: '#4A5E8C', hemi: '#F0A98C', amb: 0.65, sun: '#FFC8A0', intensity: 1.2, elev: 8, hour: 6.3, fog: 0.12, expEV: Math.log2(1.15), practicals: 'auto' },
+  golden: { hor: '#F2B36B', top: '#6A6FA0', hemi: '#F2B36B', amb: 0.78, sun: '#FFD08A', intensity: 1.8, elev: 14, hour: 17.2, fog: 0.10, expEV: Math.log2(1.10), practicals: false },
+  storm: { hor: '#4A4F58', top: '#23262C', hemi: '#4A4F58', amb: 0.42, sun: '#8E99AD', intensity: 0.5, elev: 40, hour: 15.0, fog: 0.24, expEV: Math.log2(1.20), practicals: true },
+  foggy: { hor: '#C7CBD1', top: '#A9B0B8', hemi: '#C7CBD1', amb: 0.82, sun: '#E6E9EE', intensity: 0.9, elev: 30, hour: 9.0, fog: 0.50, expEV: Math.log2(1.10), practicals: false },
+  space: { hor: '#05060C', top: '#010104', hemi: '#181E38', amb: 0.18, sun: '#DCE8FF', intensity: 0.3, elev: 70, hour: 0.0, fog: 0.02, expEV: Math.log2(1.40), practicals: true }
 };
 
-function applySkyPreset(skyKey) {
+function applySkyPreset(skyKey, { recordKey = false } = {}) {
   if (skyKey === 'day') {
     currentSky = 'day';
     lightingCtrl.applyDay();
+    if (recordKey) lightingCtrl.addLightingKey(playTime);
     syncLightingReadout();
     renderLightsPanel();
     return;
@@ -3830,6 +3845,7 @@ function applySkyPreset(skyKey) {
   if (skyKey === 'night') {
     currentSky = 'night';
     lightingCtrl.applyNight();
+    if (recordKey) lightingCtrl.addLightingKey(playTime);
     syncLightingReadout();
     renderLightsPanel();
     return;
@@ -3837,6 +3853,14 @@ function applySkyPreset(skyKey) {
   const s = SKY_PRESETS[skyKey];
   if (!s) return;
   currentSky = skyKey;
+  lightingCtrl.mode = skyKey === 'dawn' ? 'auto' : 'day';
+  lightingCtrl.hour = s.hour ?? lightingCtrl.hour;
+  lightingCtrl._currentSunElevDeg = s.elev;
+  const er = THREE.MathUtils.degToRad(Math.max(4, s.elev));
+  sunLight.position.set(Math.cos(er) * 45, Math.sin(er) * 65, Math.cos(er) * 35);
+  sunLight.color.set(s.sun);
+  sunLight.intensity = s.intensity;
+  sunLight.visible = s.intensity > 0;
   if (skyDome?.material?.uniforms) {
     skyDome.material.uniforms.uHorizon.value.set(s.hor);
     skyDome.material.uniforms.uTop.value.set(s.top);
@@ -3845,16 +3869,21 @@ function applySkyPreset(skyKey) {
   lightingCtrl._lastSkyHorizon = new THREE.Color(s.hor);
   lightingCtrl.setAmbient({ intensity: s.amb, color: s.hemi });
   lightingCtrl.setFog({ density: s.fog, color: null });
-  sunLight.color.set(s.sun);
-  sunLight.intensity = s.intensity;
   lightingCtrl.setExposureEV(s.expEV);
+  const pOn = s.practicals === 'auto' ? s.elev < 4 : Boolean(s.practicals);
+  lightingCtrl._currentPracticalsDefaultOn = pOn;
+  lightingCtrl._currentWindowEmissive = pOn ? 0.8 : 0.0;
+  lightingCtrl._currentNeonEmissive = pOn ? 1.6 : 0.0;
+  lightingCtrl.applyPracticalStates(playTime);
+  if (recordKey) lightingCtrl.addLightingKey(playTime);
   syncLightingReadout();
+  renderLightsPanel();
 }
 
 document.querySelectorAll('[data-sky]').forEach((btn) => {
   btn.onclick = () => {
     pushUndo();
-    applySkyPreset(btn.dataset.sky);
+    applySkyPreset(btn.dataset.sky, { recordKey: true });
   };
 });
 
