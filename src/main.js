@@ -192,6 +192,12 @@ const lightingCtrl = new LightingController({ scene, renderer, sunLight, hemiLig
 // --- State ---
 let stepped15Fps = false;
 let renderResolution = 'Auto';
+let shadowSettings = {
+  quality: '2048',
+  softness: 0.5,
+  bias: -0.0005,
+  normalBias: 0.02
+};
 let namedPoses = structuredClone(DEFAULT_NAMED_POSES);
 const shotThumbs = new Map(); // shot.id -> dataURL (9:16 PNG)
 
@@ -496,6 +502,7 @@ function serializeObjectNode(obj) {
     materialType: obj.userData?.materialType || 'Plastic',
     transparency: obj.userData?.transparency ?? 0,
     visible: obj.visible,
+    castShadow: obj.userData?.castShadow !== undefined ? Boolean(obj.userData.castShadow) : (obj.isMesh ? Boolean(obj.castShadow) : true),
     position: obj.position.toArray(),
     rotation: [obj.rotation.x, obj.rotation.y, obj.rotation.z],
     scale: obj.scale.toArray()
@@ -666,6 +673,14 @@ function deserializeObjectNode(it) {
   if (it.visible !== undefined) {
     obj.visible = Boolean(it.visible);
   }
+  if (it.castShadow !== undefined) {
+    const cs = Boolean(it.castShadow);
+    obj.userData.castShadow = cs;
+    if (obj.isMesh) obj.castShadow = cs;
+    obj.traverse((ch) => {
+      if (ch.isMesh) ch.castShadow = cs;
+    });
+  }
   obj.userData.placeId = it.placeId || `obj_${stableIdCounter++}`;
   // Ensure counter stays ahead of loaded IDs
   const m = /^obj_(\d+)$/.exec(obj.userData.placeId);
@@ -687,7 +702,8 @@ function captureSnapshot() {
     lighting: lightingCtrl.serialize(),
     render: {
       toneMapping: lightingCtrl.toneMapping,
-      resolution: renderResolution
+      resolution: renderResolution,
+      shadows: { ...shadowSettings }
     },
     poses: structuredClone(namedPoses),
     items: workspace.children.map((obj) => serializeObjectNode(obj)),
@@ -782,6 +798,16 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
     const resSel = document.getElementById('render-resolution-select');
     if (resSel) resSel.value = renderResolution;
     handleResize();
+  }
+  if (data.render?.shadows && typeof data.render.shadows === 'object') {
+    const rs = data.render.shadows;
+    shadowSettings = {
+      quality: ['Off', '1024', '2048', '4096'].includes(String(rs.quality)) ? String(rs.quality) : '2048',
+      softness: Math.max(0, Math.min(1, Number(rs.softness ?? 0.5))),
+      bias: Math.max(-0.01, Math.min(0.01, Number(rs.bias ?? -0.0005))),
+      normalBias: Math.max(0, Math.min(0.2, Number(rs.normalBias ?? 0.02)))
+    };
+    applyShadowSettings();
   }
   if (data.lighting) {
     lightingCtrl.deserialize(data.lighting, data.render || null);
@@ -1073,6 +1099,26 @@ function renderProperties() {
   visWrap.appendChild(visChk);
   visWrap.appendChild(visTxt);
   addRow('Visible', visWrap);
+
+  // Per-part Cast Shadow checkbox (default on, saved at items[].castShadow)
+  const csWrap = document.createElement('label');
+  csWrap.className = 'tl-loop';
+  const csChk = document.createElement('input');
+  csChk.type = 'checkbox';
+  const curCast = obj.userData?.castShadow !== undefined ? Boolean(obj.userData.castShadow) : (obj.isMesh ? Boolean(obj.castShadow) : true);
+  csChk.checked = curCast;
+  csChk.onchange = () => {
+    pushUndo();
+    const val = csChk.checked;
+    obj.userData.castShadow = val;
+    if (obj.isMesh) obj.castShadow = val;
+    obj.traverse((ch) => {
+      if (ch.isMesh) ch.castShadow = val;
+    });
+  };
+  csWrap.appendChild(csChk);
+  csWrap.appendChild(document.createTextNode(' Cast Shadow'));
+  addRow('Cast Shadow', csWrap);
 
   // Attach To (parent prop to a rig, named limb, or part — preserves world transform!)
   if (!obj.userData?.isRobloxLimb) {
@@ -4002,6 +4048,60 @@ function initStarterScene() {
 }
 initStarterScene();
 checkAutosaveOnBoot();
+
+function applyShadowSettings() {
+  const q = shadowSettings.quality;
+  const enabled = q !== 'Off';
+  renderer.shadowMap.enabled = enabled;
+  sunLight.castShadow = enabled;
+  const radius = 0.2 + shadowSettings.softness * 6.0;
+  if (enabled) {
+    const mapSize = Math.min(renderer.capabilities?.maxTextureSize || 4096, Number(q) || 2048);
+    if (sunLight.shadow.mapSize.x !== mapSize || sunLight.shadow.mapSize.y !== mapSize) {
+      sunLight.shadow.mapSize.set(mapSize, mapSize);
+      if (sunLight.shadow.map) {
+        sunLight.shadow.map.dispose();
+        sunLight.shadow.map = null;
+      }
+    }
+    sunLight.shadow.radius = radius;
+    sunLight.shadow.bias = shadowSettings.bias;
+    sunLight.shadow.normalBias = shadowSettings.normalBias;
+  }
+  lightingCtrl.shadowSettings = shadowSettings;
+  for (const p of lightingCtrl.practicals || []) {
+    if (p.pointLight?.shadow) {
+      p.pointLight.shadow.radius = radius;
+      p.pointLight.shadow.bias = shadowSettings.bias;
+      p.pointLight.shadow.normalBias = shadowSettings.normalBias;
+    }
+    if (p.poolLight?.shadow) {
+      p.poolLight.shadow.radius = radius;
+      p.poolLight.shadow.bias = shadowSettings.bias;
+      p.poolLight.shadow.normalBias = shadowSettings.normalBias;
+    }
+  }
+  const sq = document.getElementById('shadow-quality-select');
+  const ss = document.getElementById('shadow-softness-input');
+  const sb = document.getElementById('shadow-bias-input');
+  const snb = document.getElementById('shadow-normal-bias-input');
+  if (sq) sq.value = shadowSettings.quality;
+  if (ss) ss.value = String(shadowSettings.softness);
+  if (sb) sb.value = String(shadowSettings.bias);
+  if (snb) snb.value = String(shadowSettings.normalBias);
+}
+applyShadowSettings();
+
+const _bindShadowCtrl = (id, fn) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('input', () => { fn(el.value); applyShadowSettings(); });
+  el.addEventListener('change', () => { pushUndo(); fn(el.value); applyShadowSettings(); });
+};
+_bindShadowCtrl('shadow-quality-select', (v) => { shadowSettings.quality = v; });
+_bindShadowCtrl('shadow-softness-input', (v) => { shadowSettings.softness = Math.max(0, Math.min(1, parseFloat(v) || 0)); });
+_bindShadowCtrl('shadow-bias-input', (v) => { shadowSettings.bias = Math.max(-0.01, Math.min(0.01, parseFloat(v) || 0)); });
+_bindShadowCtrl('shadow-normal-bias-input', (v) => { shadowSettings.normalBias = Math.max(0, Math.min(0.2, parseFloat(v) || 0)); });
 
 const renderResSel = document.getElementById('render-resolution-select');
 if (renderResSel) {
