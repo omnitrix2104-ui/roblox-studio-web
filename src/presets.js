@@ -125,6 +125,50 @@ export function spawnPresetKit(presetName, basePos = [0, 0, 0]) {
     const cabin = createRobloxPart('Block', { name: 'Cabin', size: [4.4, 2, 4.5], color: '#A3A2A5', material: 'Glass', position: [0, 3.25, -0.5] });
     group.add(body, cabin);
 
+    // Item 27: 4 hinged doors (0.2x1.4x2.2 at x=±2.45, pivot -1.1 on Z, 0..70°)
+    const doorSpecs = [
+      ['DoorFL', -2.45, 0.7], ['DoorFR', 2.45, 0.7],
+      ['DoorRL', -2.45, -1.6], ['DoorRR', 2.45, -1.6]
+    ];
+    doorSpecs.forEach(([dn, dx, dz]) => {
+      const d = createRobloxPart('Block', {
+        name: dn,
+        size: [0.2, 1.4, 2.2],
+        color: '#0B5A94',
+        material: 'SmoothPlastic',
+        position: [dx, 2.2, dz],
+        pivot: [0, 0, -1.1]
+      });
+      d.userData.hingeRangeDeg = [0, 70];
+      group.add(d);
+    });
+
+    // Boot lid (4.6x0.15x2.0, pivot -1.0 on Z, 0..60°) & Bonnet (4.6x0.15x2.2, pivot -1.1 on Z, 0..45°)
+    const boot = createRobloxPart('Block', {
+      name: 'BootLid',
+      size: [4.6, 0.15, 2.0],
+      color: '#0D69AC',
+      material: 'SmoothPlastic',
+      position: [0, 2.32, -3.5],
+      pivot: [0, 0, -1.0]
+    });
+    boot.userData.hingeRangeDeg = [0, 60];
+    const bonnet = createRobloxPart('Block', {
+      name: 'Bonnet',
+      size: [4.6, 0.15, 2.2],
+      color: '#0D69AC',
+      material: 'SmoothPlastic',
+      position: [0, 2.32, 3.1],
+      pivot: [0, 0, -1.1]
+    });
+    bonnet.userData.hingeRangeDeg = [0, 45];
+    group.add(boot, bonnet);
+
+    // Front seats (1.1x1.0x1.1 at y=2.75, x=±0.95, z=0.6) & Rear bench (3.4x0.9x1.0 at y=2.7, z=-1.6)
+    group.add(createRobloxPart('Block', { name: 'DriverSeat', size: [1.1, 1.0, 1.1], color: '#3E424A', material: 'SmoothPlastic', position: [-0.95, 2.75, 0.6] }));
+    group.add(createRobloxPart('Block', { name: 'PassengerSeat', size: [1.1, 1.0, 1.1], color: '#3E424A', material: 'SmoothPlastic', position: [0.95, 2.75, 0.6] }));
+    group.add(createRobloxPart('Block', { name: 'RearBench', size: [3.4, 0.9, 1.0], color: '#3E424A', material: 'SmoothPlastic', position: [0, 2.7, -1.6] }));
+
     const wheelCoords = [[-2.6, 1, 2.8], [2.6, 1, 2.8], [-2.6, 1, -2.8], [2.6, 1, -2.8]];
     wheelCoords.forEach((wc, idx) => {
       const wheel = createRobloxPart('Cylinder', { name: `Wheel_${idx + 1}`, size: [2, 0.8, 2], color: '#111111', material: 'SmoothPlastic', position: wc });
