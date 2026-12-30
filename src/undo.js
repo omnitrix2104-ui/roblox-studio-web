@@ -1,5 +1,5 @@
 export class UndoManager {
-  constructor(maxDepth = 50) {
+  constructor(maxDepth = 40) {
     this.maxDepth = maxDepth;
     this.undoStack = [];
     this.redoStack = [];
@@ -20,7 +20,11 @@ export class UndoManager {
     if (last === serialized) return; // avoid duplicate consecutive entries
     this.undoStack.push(serialized);
     if (this.undoStack.length > this.maxDepth) {
-      this.undoStack.shift();
+      const trim = () => {
+        while (this.undoStack.length > this.maxDepth) this.undoStack.shift();
+      };
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(trim, { timeout: 1000 });
+      else trim();
     }
     this.redoStack.length = 0;
   }

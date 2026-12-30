@@ -436,8 +436,9 @@ html, body, #app {
 .scene-modal-title { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
 .scene-modal-desc { font-size: 12px; color: #b7beca; margin-bottom: 14px; line-height: 1.4; }
 .scene-modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
-.shot-thumb { width: 36px; height: 64px; object-fit: cover; border-radius: 3px; border: 1px solid #3c424f; background: #101216; flex-shrink: 0; }
+.shot-thumb { width: 45px; height: 80px; object-fit: cover; border-radius: 3px; border: 1px solid #3c424f; background: #101216; flex-shrink: 0; }
 .shot-meta-badge { font-size: 10px; color: #9aa4b4; font-family: monospace; white-space: nowrap; }
+.shot-subject-meta { font-size: 10px; color: #93c5fd; background: rgba(30, 58, 95, 0.55); padding: 2px 6px; border-radius: 3px; white-space: nowrap; }
 .shot-camkeys-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; width: 100%; }
 
 /* Fixed-Style Single-Word Caption Preview (2/3 down the frame) */
@@ -547,6 +548,7 @@ html, body, #app {
   flex-shrink: 0;
 }
 .autosave-banner.hidden { display: none; }
+#scale-keys-modal.hidden { display: none !important; }
 .autosave-banner-actions {
   display: flex;
   gap: 6px;
@@ -887,6 +889,9 @@ html, body, #app {
   justify-content: center;
   gap: 4px;
   min-height: 0;
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
 }
 
 .tl-ruler {

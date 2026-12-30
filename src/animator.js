@@ -27,11 +27,11 @@ export class KeyframeAnimator {
     // }
     this.tracks = new Map();
     this.objectMap = new Map();
-    this.duration = 30.0;
+    this.duration = 60.0;
   }
 
   setDuration(seconds) {
-    const val = Math.max(1, Math.min(600, Number(seconds) || 30));
+    const val = Math.max(1, Math.min(600, Number(seconds) || 60));
     this.duration = Number(val.toFixed(2));
     return this.duration;
   }

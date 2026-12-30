@@ -377,12 +377,7 @@ export class ShortsVideoRecorder {
         };
 
         if (autoDownload) {
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `roblox-short-1080x1920-${Date.now()}.${encConfig.ext}`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 10000);
+          this.saveResult(this.lastResult);
         }
 
         if (onStop) onStop(this.lastResult);
@@ -397,6 +392,27 @@ export class ShortsVideoRecorder {
       this.renderer.setPixelRatio(savedPixelRatio);
       if (afterRender) afterRender();
     }
+  }
+
+  saveResult(result = this.lastResult) {
+    if (!result || !result.blob) return null;
+    const sizeMB = result.sizeBytes / (1024 * 1024);
+    if (sizeMB > 200) {
+      const msg = `Warning: Exported video is ${sizeMB.toFixed(1)} MB (above 200 MB).`;
+      console.warn(msg);
+      try { alert(msg); } catch { /* ignore */ }
+    }
+    const filename = `roblox-short-1080x1920-${Date.now()}.${result.ext}`;
+    const url = URL.createObjectURL(result.blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return filename;
   }
 
   stop() {

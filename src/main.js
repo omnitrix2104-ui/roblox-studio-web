@@ -185,7 +185,7 @@ const animator = new KeyframeAnimator();
 const shotMgr = new ShotManager();
 const audioMgr = new AudioTrackManager();
 const captionMgr = new CaptionManager();
-const undoMgr = new UndoManager(50);
+const undoMgr = new UndoManager(40);
 const recorder = new ShortsVideoRecorder(renderer, scene);
 const lightingCtrl = new LightingController({ scene, renderer, sunLight, hemiLight, skyDome, workspace });
 
@@ -216,16 +216,35 @@ function getWorldPivotOf(obj) {
   return obj.parent ? obj.parent.localToWorld(localPos) : localPos;
 }
 
+function getNonZeroPivotChildren(obj) {
+  if (!obj || obj.isMesh || obj.userData?.isR6Rig) return [];
+  const found = [];
+  obj.traverse((child) => {
+    if (child === obj || !child.isMesh) return;
+    const pv = child.userData?.pivot;
+    if (Array.isArray(pv) && (pv[0] !== 0 || pv[1] !== 0 || pv[2] !== 0)) {
+      found.push(child);
+    }
+  });
+  return found;
+}
+
 function updatePivotMarker() {
-  if (!selectedObject || !selectedObject.isMesh || selectedObject.userData?.isR6Rig) {
+  if (!selectedObject || selectedObject.userData?.isR6Rig) {
     pivotMarker.visible = false;
     return;
   }
-  const pv = selectedObject.userData?.pivot || [0, 0, 0];
-  const hasPivot = pv[0] !== 0 || pv[1] !== 0 || pv[2] !== 0;
-  pivotMarker.visible = hasPivot;
-  if (hasPivot) {
-    pivotMarker.position.copy(getWorldPivotOf(selectedObject));
+  let target = null;
+  if (selectedObject.isMesh) {
+    const pv = selectedObject.userData?.pivot || [0, 0, 0];
+    if (pv[0] !== 0 || pv[1] !== 0 || pv[2] !== 0) target = selectedObject;
+  } else {
+    const kids = getNonZeroPivotChildren(selectedObject);
+    if (kids.length > 0) target = kids[0];
+  }
+  pivotMarker.visible = Boolean(target);
+  if (target) {
+    pivotMarker.position.copy(getWorldPivotOf(target));
   }
 }
 
@@ -1118,6 +1137,37 @@ function renderProperties() {
     addRow('Attach To', attachSel);
   }
 
+  // Item 12 helper: apply live on input (120 ms debounce), keep onchange as ONE true pre-edit Undo checkpoint
+  const bindDebouncedField = (inp, applyFn, onCommitExtra = null) => {
+    let timer = null;
+    let savedBefore = null;
+    const captureBefore = () => {
+      if (savedBefore === null) savedBefore = captureSnapshot(false);
+    };
+    inp.addEventListener('focus', () => { savedBefore = null; });
+    inp.addEventListener('input', () => {
+      captureBefore();
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        applyFn(false);
+      }, 120);
+    });
+    inp.addEventListener('change', () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (savedBefore !== null) {
+        undoMgr.push(savedBefore);
+        markDirty();
+        updateUndoButtons();
+        savedBefore = null;
+      } else {
+        pushUndo();
+      }
+      applyFn(true);
+      if (onCommitExtra) onCommitExtra();
+    });
+  };
+
   // Position (Studs)
   const posWrap = document.createElement('div');
   posWrap.className = 'prop-vec3';
@@ -1126,11 +1176,10 @@ function renderProperties() {
     inp.type = 'number';
     inp.step = '0.5';
     inp.value = obj.position[axis].toFixed(2);
-    inp.onchange = () => {
-      pushUndo();
+    bindDebouncedField(inp, () => {
       obj.position[axis] = parseFloat(inp.value) || 0;
       selectionBox.update();
-    };
+    });
     posWrap.appendChild(inp);
   });
   addRow('Position (Studs)', posWrap);
@@ -1144,11 +1193,10 @@ function renderProperties() {
     inp.step = '0.5';
     inp.min = '0.1';
     inp.value = obj.scale[axis].toFixed(2);
-    inp.onchange = () => {
-      pushUndo();
+    bindDebouncedField(inp, () => {
       obj.scale[axis] = Math.max(0.1, parseFloat(inp.value) || 1);
       selectionBox.update();
-    };
+    });
     sizeWrap.appendChild(inp);
   });
   addRow('Size (Studs)', sizeWrap);
@@ -1158,42 +1206,35 @@ function renderProperties() {
   rotWrap.className = 'prop-vec3';
   const rotInputs = {};
   const clampDeg = (v) => Math.max(-360, Math.min(360, Number.isFinite(v) ? v : 0));
-  ['x', 'y', 'z'].forEach((axis) => {
-    const inp = document.createElement('input');
-    inp.type = 'number';
-    inp.min = '-360';
-    inp.max = '360';
-    inp.step = '15';
-    inp.value = String(Math.round(THREE.MathUtils.radToDeg(obj.rotation[axis])) || 0);
-    rotInputs[axis] = inp;
-    inp.onchange = () => {
-      pushUndo();
-      const rx = clampDeg(parseFloat(rotInputs.x.value) || 0);
-      const ry = clampDeg(parseFloat(rotInputs.y.value) || 0);
-      const rz = clampDeg(parseFloat(rotInputs.z.value) || 0);
+  const applyOrientation = (isCommit) => {
+    const rx = clampDeg(parseFloat(rotInputs.x.value) || 0);
+    const ry = clampDeg(parseFloat(rotInputs.y.value) || 0);
+    const rz = clampDeg(parseFloat(rotInputs.z.value) || 0);
+    if (isCommit) {
       rotInputs.x.value = String(rx);
       rotInputs.y.value = String(ry);
       rotInputs.z.value = String(rz);
-      const nextEuler = new THREE.Euler(
-        THREE.MathUtils.degToRad(rx),
-        THREE.MathUtils.degToRad(ry),
-        THREE.MathUtils.degToRad(rz),
-        obj.rotation.order
-      );
-      rotateAboutPivot(obj, nextEuler);
-      const rigForLimb = obj.userData?.isRobloxLimb
-        ? (obj.userData.parentRig || (() => {
-            let cur = obj.parent;
-            while (cur) {
-              if (cur.userData?.isR6Rig) return cur;
-              cur = cur.parent;
-            }
-            return null;
-          })())
-        : null;
-      if (rigForLimb) {
-        rigForLimb.userData.activeAnim = 'custom';
-        // Write pose into the selected key (if belonging to this limb/rig) or auto-key at playhead
+    }
+    const nextEuler = new THREE.Euler(
+      THREE.MathUtils.degToRad(rx),
+      THREE.MathUtils.degToRad(ry),
+      THREE.MathUtils.degToRad(rz),
+      obj.rotation.order
+    );
+    rotateAboutPivot(obj, nextEuler);
+    const rigForLimb = obj.userData?.isRobloxLimb
+      ? (obj.userData.parentRig || (() => {
+          let cur = obj.parent;
+          while (cur) {
+            if (cur.userData?.isR6Rig) return cur;
+            cur = cur.parent;
+          }
+          return null;
+        })())
+      : null;
+    if (rigForLimb) {
+      rigForLimb.userData.activeAnim = 'custom';
+      if (isCommit) {
         const keyOwner = selectedKeyOwner === rigForLimb ? rigForLimb : obj;
         const ownerKeys = animator.getKeyframesFor(keyOwner);
         const targetTime = (selectedKeyIndex >= 0 && selectedKeyOwner === keyOwner && ownerKeys[selectedKeyIndex])
@@ -1211,40 +1252,52 @@ function renderProperties() {
         renderTimelineBar();
         renderExplorer();
       }
-      selectionBox.update();
-      updatePivotMarker();
-    };
+    }
+    selectionBox.update();
+    updatePivotMarker();
+  };
+  ['x', 'y', 'z'].forEach((axis) => {
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.min = '-360';
+    inp.max = '360';
+    inp.step = '15';
+    inp.value = String(Math.round(THREE.MathUtils.radToDeg(obj.rotation[axis])) || 0);
+    rotInputs[axis] = inp;
+    bindDebouncedField(inp, applyOrientation);
     rotWrap.appendChild(inp);
   });
   addRow('Orientation', rotWrap);
 
-  // Hinge Pivot (Local Studs) for any Part/Mesh (door edge hinge, lever stop, etc.)
-  if (obj.isMesh && !obj.userData?.isR6Rig && obj.userData?.shape !== 'TextBubble') {
-    if (!Array.isArray(obj.userData.pivot)) obj.userData.pivot = [0, 0, 0];
-    const pv = obj.userData.pivot;
+  // Hinge Pivot (Local Studs) for any Part/Mesh AND for each child with a non-zero pivot inside a Model (Item 13)
+  const renderPivotRows = (target, labelSuffix = '') => {
+    if (!Array.isArray(target.userData.pivot)) target.userData.pivot = [0, 0, 0];
+    const pv = target.userData.pivot;
     const pvWrap = document.createElement('div');
     pvWrap.className = 'prop-vec3';
     [0, 1, 2].forEach((idx) => {
       const inp = document.createElement('input');
       inp.type = 'number';
+      inp.min = '-50';
+      inp.max = '50';
       inp.step = '0.05';
       inp.value = Number(pv[idx] || 0).toFixed(2);
-      inp.onchange = () => {
-        pushUndo();
-        obj.userData.pivot[idx] = parseFloat(inp.value) || 0;
+      bindDebouncedField(inp, () => {
+        const v = Math.max(-50, Math.min(50, parseFloat(inp.value) || 0));
+        target.userData.pivot[idx] = v;
         updatePivotMarker();
-      };
+      });
       pvWrap.appendChild(inp);
     });
-    addRow('Pivot (Studs)', pvWrap);
+    addRow(labelSuffix ? `Pivot (Studs) · ${labelSuffix}` : 'Pivot (Studs)', pvWrap);
 
     const snapWrap = document.createElement('div');
     snapWrap.style.display = 'flex';
     snapWrap.style.flexWrap = 'wrap';
     snapWrap.style.gap = '3px';
-    const sx = obj.scale.x / 2;
-    const sy = obj.scale.y / 2;
-    const sz = obj.scale.z / 2;
+    const sx = target.scale.x / 2;
+    const sy = target.scale.y / 2;
+    const sz = target.scale.z / 2;
     [
       ['Ctr', [0, 0, 0]],
       ['-X', [-sx, 0, 0]],
@@ -1261,13 +1314,20 @@ function renderProperties() {
       b.textContent = lbl;
       b.onclick = () => {
         pushUndo();
-        obj.userData.pivot = vec.map((v) => Number(v.toFixed(3)));
+        target.userData.pivot = vec.map((v) => Number(v.toFixed(3)));
         updatePivotMarker();
         renderProperties();
       };
       snapWrap.appendChild(b);
     });
-    addRow('Snap Pivot', snapWrap);
+    addRow(labelSuffix ? `Snap Pivot · ${labelSuffix}` : 'Snap Pivot', snapWrap);
+  };
+
+  if (obj.isMesh && !obj.userData?.isR6Rig && obj.userData?.shape !== 'TextBubble') {
+    renderPivotRows(obj);
+  } else if (!obj.isMesh && !obj.userData?.isR6Rig) {
+    const pivotKids = getNonZeroPivotChildren(obj);
+    pivotKids.forEach((child) => renderPivotRows(child, child.name));
   }
 
   // R6 Rig Animation Clip, Named Poses, Face, Hair, Per-Limb Colors & Flat Clothing Texture Slots
@@ -1787,9 +1847,108 @@ function syncDurationUI() {
   renderShotsStrip();
 }
 
+function getLastTimelineEventTime() {
+  let maxT = 0;
+  for (const list of animator.tracks.values()) {
+    for (const k of list) if (k.time > maxT) maxT = k.time;
+  }
+  for (const lk of lightingCtrl.lightingTrack || []) {
+    if (lk.time > maxT) maxT = lk.time;
+  }
+  for (const ev of lightingCtrl.events || []) {
+    if (ev.time > maxT) maxT = ev.time;
+  }
+  for (const s of shotMgr.getAll() || []) {
+    if (s.inTime > maxT) maxT = s.inTime;
+    if (s.outTime > maxT) maxT = s.outTime;
+    for (const ck of s.cameraTrack || []) if (ck.time > maxT) maxT = ck.time;
+  }
+  for (const c of captionMgr.getAll() || []) {
+    if (c.inTime > maxT) maxT = c.inTime;
+    if (c.outTime > maxT) maxT = c.outTime;
+  }
+  for (const a of audioMgr.clips || []) {
+    if (a.startTime > maxT) maxT = a.startTime;
+  }
+  return maxT;
+}
+
+function scaleAllTimelineItems(oldDur, newDur) {
+  if (oldDur <= 0) return;
+  const factor = newDur / oldDur;
+  const r02 = (t) => Number((Math.round(Math.max(0, t * factor) / 0.02) * 0.02).toFixed(2));
+  for (const list of animator.tracks.values()) {
+    list.forEach((k) => { k.time = Math.min(newDur, r02(k.time)); });
+    list.sort((a, b) => a.time - b.time);
+  }
+  (lightingCtrl.lightingTrack || []).forEach((lk) => { lk.time = Math.min(newDur, r02(lk.time)); });
+  (lightingCtrl.lightingTrack || []).sort((a, b) => a.time - b.time);
+  (lightingCtrl.events || []).forEach((ev) => { ev.time = Math.min(newDur, r02(ev.time)); });
+  (lightingCtrl.events || []).sort((a, b) => a.time - b.time);
+  (shotMgr.getAll() || []).forEach((s) => {
+    s.inTime = Math.min(newDur, r02(s.inTime));
+    s.outTime = Math.min(newDur, Math.max(s.inTime + 0.02, r02(s.outTime)));
+    (s.cameraTrack || []).forEach((ck) => { ck.time = Math.min(newDur, r02(ck.time)); });
+    (s.cameraTrack || []).sort((a, b) => a.time - b.time);
+  });
+  (captionMgr.getAll() || []).forEach((c) => {
+    c.inTime = Math.min(newDur, r02(c.inTime));
+    c.outTime = Math.min(newDur, Math.max(c.inTime + 0.02, r02(c.outTime)));
+  });
+  (audioMgr.clips || []).forEach((a) => {
+    a.startTime = Math.min(newDur, r02(a.startTime));
+  });
+}
+
+let _pendingDurationChange = null;
+const scaleModal = document.getElementById('scale-keys-modal');
+const scaleMsg = document.getElementById('scale-keys-msg');
+const btnScaleConfirm = document.getElementById('btn-scale-keys-confirm');
+const btnScaleCancel = document.getElementById('btn-scale-keys-cancel');
+
+if (btnScaleCancel) {
+  btnScaleCancel.onclick = () => {
+    scaleModal?.classList.add('hidden');
+    _pendingDurationChange = null;
+    syncDurationUI();
+  };
+}
+if (btnScaleConfirm) {
+  btnScaleConfirm.onclick = () => {
+    const p = _pendingDurationChange;
+    scaleModal?.classList.add('hidden');
+    _pendingDurationChange = null;
+    if (!p) return;
+    pushUndo();
+    scaleAllTimelineItems(p.oldDur, p.newDur);
+    const next = animator.setDuration(p.newDur);
+    if (playTime > next) {
+      playTime = next;
+      scrubber.value = String(playTime);
+    }
+    syncDurationUI();
+    renderShotsList();
+    renderLightsPanel();
+    renderAudioPanel();
+    renderCaptionsList();
+    updatePlaybackFrame();
+  };
+}
+
 function setTimelineDuration(seconds) {
+  const oldDur = animator.duration;
+  const clamped = Number(Math.max(1, Math.min(600, Number(seconds) || 60)).toFixed(2));
+  const lastT = getLastTimelineEventTime();
+  if (clamped < lastT - 0.001 && scaleModal) {
+    _pendingDurationChange = { oldDur, newDur: clamped };
+    if (scaleMsg) {
+      scaleMsg.textContent = `The last key or event is at ${lastT.toFixed(2)}s, beyond the new length (${clamped.toFixed(2)}s). Scale all keys, shots, lighting keys, events, captions, and audio start times by ${(clamped / oldDur).toFixed(3)}×, or cancel?`;
+    }
+    scaleModal.classList.remove('hidden');
+    return;
+  }
   pushUndo();
-  const next = animator.setDuration(seconds);
+  const next = animator.setDuration(clamped);
   if (playTime > next) {
     playTime = next;
     scrubber.value = String(playTime);
@@ -2008,7 +2167,9 @@ function evaluateSceneAt(time) {
   });
 
   // 3. Evaluate animated time-of-day lighting track (if keys exist), then single practical ON/OFF switch events
-  lightingCtrl.evaluateLightingTrack(evalTime);
+  if (lightingCtrl.evaluateLightingTrack(evalTime)) {
+    syncHourReadoutOnly();
+  }
   lightingCtrl.applyPracticalStates(evalTime);
 }
 
@@ -2049,6 +2210,46 @@ scrubber.addEventListener('input', () => {
   }
   updatePlaybackFrame({ forceFollowShots: shotMgr.followShots && shotMgr.getAll().length > 0 });
 });
+
+// Item 4: Unified pointer scrubbing across the 14px ruler, scrubber, and key lane (rounded to 0.02s)
+const trackWrap = document.querySelector('.timeline-track-wrap');
+if (trackWrap) {
+  let isScrubbingTrack = false;
+  const seekFromPointerEvent = (e) => {
+    const cs = getComputedStyle(trackWrap);
+    const padL = parseFloat(cs.paddingLeft) || 0;
+    const padR = parseFloat(cs.paddingRight) || 0;
+    const rect = trackWrap.getBoundingClientRect();
+    const innerW = Math.max(1, rect.width - padL - padR);
+    const x = e.clientX - (rect.left + padL);
+    const ratio = Math.max(0, Math.min(1, x / innerW));
+    const rounded = Math.round((ratio * animator.duration) / 0.02) * 0.02;
+    playTime = Number(Math.max(0, Math.min(animator.duration, rounded)).toFixed(2));
+    scrubber.value = String(playTime);
+    if (isPlaying) {
+      audioMgr.playFrom(playTime, animator.duration);
+    }
+    updatePlaybackFrame({ forceFollowShots: shotMgr.followShots && shotMgr.getAll().length > 0 });
+  };
+  trackWrap.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('.kf-diamond') || e.target.closest('.shot-strip-block')) return;
+    isScrubbingTrack = true;
+    try { trackWrap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    seekFromPointerEvent(e);
+  });
+  trackWrap.addEventListener('pointermove', (e) => {
+    if (!isScrubbingTrack) return;
+    seekFromPointerEvent(e);
+  });
+  const endScrub = (e) => {
+    if (!isScrubbingTrack) return;
+    isScrubbingTrack = false;
+    try { trackWrap.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+  };
+  trackWrap.addEventListener('pointerup', endScrub);
+  trackWrap.addEventListener('pointercancel', endScrub);
+}
 
 function setPlayState(playing) {
   isPlaying = playing;
@@ -2130,12 +2331,75 @@ document.getElementById('btn-save-shot').onclick = () => {
   updateDockBadges();
 };
 
-const _thumbRT = new THREE.WebGLRenderTarget(108, 192);
-const _thumbBuf = new Uint8Array(108 * 192 * 4);
+const _thumbW = 90;
+const _thumbH = 160;
+const _thumbRT = new THREE.WebGLRenderTarget(_thumbW, _thumbH);
+const _thumbBuf = new Uint8Array(_thumbW * _thumbH * 4);
 const _thumbCanvas = document.createElement('canvas');
-_thumbCanvas.width = 108;
-_thumbCanvas.height = 192;
+_thumbCanvas.width = _thumbW;
+_thumbCanvas.height = _thumbH;
 const _thumbCtx = _thumbCanvas.getContext('2d');
+
+function computeShotSubjectFraming(pose) {
+  const cam = new THREE.PerspectiveCamera(pose.fov, 0.5625, 0.2, 1000);
+  cam.position.copy(pose.position);
+  cam.quaternion.copy(pose.quaternion);
+  cam.updateMatrixWorld(true);
+  cam.updateProjectionMatrix();
+
+  // Pick nearest non-city/non-kit subject (prefer selected rig/part or closest R6 rig/part to target)
+  const targetPt = pose.target || pose.position.clone().add(new THREE.Vector3(0, 0, -10).applyQuaternion(pose.quaternion));
+  let subject = null;
+  let bestDist = Infinity;
+  const tmpBox = new THREE.Box3();
+  const tmpCenter = new THREE.Vector3();
+
+  if (selectedObject && !selectedObject.userData?.isSceneKit && selectedObject.userData?.shape !== 'TextBubble') {
+    subject = selectedObject;
+  } else {
+    for (const child of workspace.children) {
+      if (!child.visible || child.userData?.isSceneKit || child.userData?.shape === 'TextBubble') continue;
+      if (child.userData?.isR6Rig || child.isMesh) {
+        tmpBox.setFromObject(child);
+        if (tmpBox.isEmpty()) continue;
+        tmpBox.getCenter(tmpCenter);
+        const d = tmpCenter.distanceTo(targetPt);
+        const weight = child.userData?.isR6Rig ? d * 0.7 : d;
+        if (weight < bestDist) {
+          bestDist = weight;
+          subject = child;
+        }
+      }
+    }
+  }
+  if (!subject) return null;
+  tmpBox.setFromObject(subject);
+  if (tmpBox.isEmpty()) return null;
+  tmpBox.getCenter(tmpCenter);
+  const dist = pose.position.distanceTo(tmpCenter);
+
+  const min = tmpBox.min;
+  const max = tmpBox.max;
+  const corners = [
+    new THREE.Vector3(min.x, min.y, min.z),
+    new THREE.Vector3(min.x, min.y, max.z),
+    new THREE.Vector3(min.x, max.y, min.z),
+    new THREE.Vector3(min.x, max.y, max.z),
+    new THREE.Vector3(max.x, min.y, min.z),
+    new THREE.Vector3(max.x, min.y, max.z),
+    new THREE.Vector3(max.x, max.y, min.z),
+    new THREE.Vector3(max.x, max.y, max.z)
+  ];
+  let minY = Infinity;
+  let maxY = -Infinity;
+  corners.forEach((c) => {
+    c.project(cam);
+    if (c.y < minY) minY = c.y;
+    if (c.y > maxY) maxY = c.y;
+  });
+  const heightPct = Math.max(0, Math.round(((maxY - minY) / 2) * 100));
+  return { name: subject.name, dist, heightPct };
+}
 
 function renderShotThumbnail(shot) {
   if (!shot || recorder.isRecording) return null;
@@ -2155,22 +2419,22 @@ function renderShotThumbnail(shot) {
 
     renderer.setRenderTarget(_thumbRT);
     renderer.render(scene, thumbCam);
-    renderer.readRenderTargetPixels(_thumbRT, 0, 0, 108, 192, _thumbBuf);
+    renderer.readRenderTargetPixels(_thumbRT, 0, 0, _thumbW, _thumbH, _thumbBuf);
     renderer.setRenderTarget(prevTarget);
 
     selectionBox.visible = prevSelVis;
     transform.getHelper().visible = prevGizmoVis;
     pivotMarker.visible = prevPivotVis;
 
-    const imgData = _thumbCtx.createImageData(108, 192);
+    const imgData = _thumbCtx.createImageData(_thumbW, _thumbH);
     // Flip Y from WebGL bottom-left to Canvas top-left
-    for (let y = 0; y < 192; y++) {
-      const srcRow = (191 - y) * 108 * 4;
-      const dstRow = y * 108 * 4;
-      imgData.data.set(_thumbBuf.subarray(srcRow, srcRow + 108 * 4), dstRow);
+    for (let y = 0; y < _thumbH; y++) {
+      const srcRow = (_thumbH - 1 - y) * _thumbW * 4;
+      const dstRow = y * _thumbW * 4;
+      imgData.data.set(_thumbBuf.subarray(srcRow, srcRow + _thumbW * 4), dstRow);
     }
     _thumbCtx.putImageData(imgData, 0, 0);
-    const url = _thumbCanvas.toDataURL('image/jpeg', 0.72);
+    const url = _thumbCanvas.toDataURL('image/jpeg', 0.78);
     shotThumbs.set(shot.id, url);
     return url;
   } catch {
@@ -2193,17 +2457,20 @@ function renderShotsList() {
     row.className = `shot-row${activeShotId === shot.id ? ' active' : ''}`;
     row.style.flexWrap = 'wrap';
 
-    // 9:16 thumbnail rendered from exact export pose
+    // 90x160 9:16 thumbnail rendered from exact export pose (not saved to JSON)
     const thumbUrl = shotThumbs.get(shot.id) || renderShotThumbnail(shot);
     if (thumbUrl) {
       const img = document.createElement('img');
       img.className = 'shot-thumb';
+      img.width = _thumbW;
+      img.height = _thumbH;
       img.src = thumbUrl;
       img.alt = shot.name;
       row.appendChild(img);
     }
 
     const pose = shotMgr.computeShotPose(shot, resolveObjectByRef, shot.inTime);
+    const framing = computeShotSubjectFraming(pose);
 
     const badge = document.createElement('span');
     badge.className = `shot-type-badge${shot.type === 'attached' ? ' attached' : ''}`;
@@ -2214,6 +2481,13 @@ function renderShotsList() {
     metaBadge.className = 'shot-meta-badge';
     metaBadge.textContent = `FOV ${Math.round(pose.fov)}° · ${pose.distance.toFixed(1)}st`;
     row.appendChild(metaBadge);
+
+    if (framing) {
+      const subjBadge = document.createElement('span');
+      subjBadge.className = 'shot-subject-meta';
+      subjBadge.textContent = `subject ${framing.dist.toFixed(1)} studs, ${framing.heightPct}% of frame height`;
+      row.appendChild(subjBadge);
+    }
 
     const nameInp = document.createElement('input');
     nameInp.className = 'tl-text-input';
@@ -2573,6 +2847,25 @@ function renderAudioPanel() {
         };
 
         card.appendChild(mkNum('Start ', clip.startTime, (v) => audioMgr.updateClip(clip.id, { startTime: v }), 'Clip start time on timeline (s)'));
+        const offWrap = document.createElement('label');
+        offWrap.className = 'tl-inline-label';
+        offWrap.title = 'Per-clip sync nudge (-2 to 2 s)';
+        offWrap.textContent = 'Offset (s) ';
+        const offInp = document.createElement('input');
+        offInp.type = 'number';
+        offInp.className = 'tl-num-input';
+        offInp.min = '-2';
+        offInp.max = '2';
+        offInp.step = '0.01';
+        offInp.value = String(Number((clip.offset || 0).toFixed(2)));
+        offInp.style.width = '54px';
+        offInp.onchange = () => {
+          pushUndo();
+          audioMgr.updateClip(clip.id, { offset: parseFloat(offInp.value) || 0 });
+          renderAudioPanel();
+        };
+        offWrap.appendChild(offInp);
+        card.appendChild(offWrap);
         card.appendChild(mkNum('Vol ', clip.volume, (v) => audioMgr.updateClip(clip.id, { volume: v }), 'Clip volume multiplier (0–2)'));
         card.appendChild(mkNum('In ', clip.trimStart, (v) => audioMgr.updateClip(clip.id, { trimStart: v }), 'Trim start offset into clip (s)'));
         card.appendChild(mkNum('Out ', clip.trimEnd, (v) => audioMgr.updateClip(clip.id, { trimEnd: v }), 'Trim end point in clip (s)'));
@@ -2895,16 +3188,22 @@ function formatHourHHMM(h) {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
-function syncLightingReadout() {
+function syncHourReadoutOnly() {
   const slider = document.getElementById('light-hour-slider');
   const readout = document.getElementById('light-hour-readout');
-  if (slider) slider.value = String(lightingCtrl.hour);
+  if (slider && slider.value !== String(lightingCtrl.hour)) {
+    slider.value = String(lightingCtrl.hour);
+  }
   if (readout) {
     const elev = Math.round(lightingCtrl.sunElevationDeg);
-    const label = lightingCtrl.mode === 'day' ? 'DAY' : lightingCtrl.mode === 'night' ? 'NIGHT' : (elev < 4 ? 'DUSK/NIGHT' : 'AUTO');
+    const label = elev < 0 ? 'NIGHT' : elev < 4 ? 'DUSK' : (lightingCtrl.mode === 'day' ? 'DAY' : 'AUTO');
     const prac = elev < 4 || lightingCtrl.mode === 'night' ? 'Lights ON' : 'Lights OFF';
-    readout.textContent = `${formatHourHHMM(lightingCtrl.hour)} · ${label} (${elev}°) · ${prac}`;
+    readout.textContent = `${formatHourHHMM(lightingCtrl.hour)} - ${label} (${elev}°) - ${prac}`;
   }
+}
+
+function syncLightingReadout() {
+  syncHourReadoutOnly();
   const evInp = document.getElementById('light-exposure-ev');
   if (evInp) evInp.value = String(Number(lightingCtrl.exposureEV.toFixed(2)));
   const tmSel = document.getElementById('render-tone-mapping');
@@ -3351,6 +3650,14 @@ document.getElementById('cam-fov-slider').oninput = (e) => {
   camera.fov = fov;
   camera.updateProjectionMatrix();
   document.getElementById('cam-fov-val').textContent = `${fov}°`;
+  if (activeShotId) {
+    const sh = shotMgr.getAll().find((s) => s.id === activeShotId);
+    if (sh) {
+      shotMgr.updateShot(sh.id, { fov });
+      renderShotThumbnail(sh);
+      renderShotsList();
+    }
+  }
 };
 
 document.getElementById('btn-toggle-grid').onclick = () => {
@@ -3484,17 +3791,25 @@ btnRecord.onclick = async () => {
         specBadge.textContent = `Exporting ${sec.toFixed(1)}s / ${total.toFixed(1)}s · 30fps`;
       },
       onStop: ({ ext, sizeBytes, frameCount, fps, measuredMbps }) => {
-        const mb = (sizeBytes / (1024 * 1024)).toFixed(2);
+        const mbNum = sizeBytes / (1024 * 1024);
+        const mb = mbNum.toFixed(2);
         const mbps = measuredMbps.toFixed(2);
-        lastExportBadgeText = `Saved .${ext} · ${mb} MB · ${mbps} Mbps · ${frameCount}f @ ${fps}fps`;
+        const warn = mbNum > 200 ? ' ⚠ >200MB' : '';
+        lastExportBadgeText = `Saved .${ext} · ${mb} MB · ${mbps} Mbps · ${frameCount}f @ ${fps}fps${warn}`;
         specBadge.textContent = lastExportBadgeText;
         specBadge.title = `Measured output: ${mb} MB, ${frameCount} frames, ${(frameCount / fps).toFixed(2)}s, ${mbps} Mbps`;
+        const saveAgainBtn = document.getElementById('btn-save-again');
+        if (saveAgainBtn && recorder.lastResult) saveAgainBtn.classList.remove('hidden');
       }
     });
   } else {
     recorder.stop();
   }
 };
+
+document.getElementById('btn-save-again')?.addEventListener('click', () => {
+  recorder.saveResult();
+});
 
 // --- Save / Load Place (v3 format: units: 'studs', clothing & hair dataURLs, filename-only audio refs) ---
 document.getElementById('btn-export-json').onclick = async () => {
@@ -3527,15 +3842,27 @@ document.getElementById('file-import-json').onchange = async (e) => {
 };
 
 // --- 30-Second IndexedDB Autosave & Reload Recovery Banner (NEVER shown on clean first load!) ---
+function scheduleIdleWork(fn) {
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(fn, { timeout: 2000 });
+  } else {
+    setTimeout(fn, 0);
+  }
+}
+
 setInterval(() => {
-  if (isDirty && !recorder.isRecording) {
-    saveAutosave(captureSnapshot());
+  if (isDirty && !isPlaying && !recorder.isRecording) {
+    scheduleIdleWork(() => {
+      if (isDirty && !isPlaying && !recorder.isRecording) {
+        saveAutosave(captureSnapshot());
+      }
+    });
   }
 }, 30_000);
 
 window.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && isDirty && !recorder.isRecording) {
-    saveAutosave(captureSnapshot());
+    scheduleIdleWork(() => saveAutosave(captureSnapshot()));
   }
 });
 
@@ -3575,8 +3902,15 @@ async function checkAutosaveOnBoot() {
   const dismissBtn = document.getElementById('btn-autosave-dismiss');
   if (!banner || !txt || !restoreBtn || !dismissBtn) return;
 
-  const when = new Date(saved.savedAt).toLocaleString();
-  txt.textContent = `Recovered unsaved autosave from ${when}.`;
+  const d = new Date(saved.savedAt);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const snap = saved.snapshot;
+  const nObj = Array.isArray(snap.items) ? snap.items.length : 0;
+  const nShots = Array.isArray(snap.shots?.shots) ? snap.shots.shots.length : (Array.isArray(snap.shots) ? snap.shots.length : 0);
+  const nAudio = Array.isArray(snap.audio?.clips) ? snap.audio.clips.length : 0;
+  const nLight = Array.isArray(snap.lighting?.lightingTrack) ? snap.lighting.lightingTrack.length : 0;
+  txt.textContent = `Autosave from ${hh}:${mm}, ${nObj} objects, ${nShots} shots, ${nAudio} audio clips, ${nLight} lighting keys`;
   banner.classList.remove('hidden');
 
   restoreBtn.onclick = async () => {

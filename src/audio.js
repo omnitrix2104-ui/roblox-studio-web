@@ -114,6 +114,7 @@ export class AudioTrackManager {
       mimeType: file.type || 'audio/mpeg',
       duration,
       startTime: Number(Math.max(0, defaultStartTime).toFixed(2)),
+      offset: 0,
       volume: 1.0,
       trimStart: 0,
       trimEnd: duration
@@ -126,10 +127,14 @@ export class AudioTrackManager {
     return clip;
   }
 
+  getEffectiveStart(clip) {
+    return Math.max(0, (Number(clip.startTime) || 0) + (Number(clip.offset) || 0));
+  }
+
   getClipsForTrack(track) {
     return this.clips
       .filter((c) => c.track === track)
-      .sort((a, b) => a.startTime - b.startTime);
+      .sort((a, b) => this.getEffectiveStart(a) - this.getEffectiveStart(b));
   }
 
   getEffectiveDuration(clip) {
@@ -143,6 +148,7 @@ export class AudioTrackManager {
     if (patch.name !== undefined) clip.name = String(patch.name);
     if (patch.track && AUDIO_TRACKS.includes(patch.track)) clip.track = patch.track;
     if (patch.startTime !== undefined) clip.startTime = Number(Math.max(0, Number(patch.startTime) || 0).toFixed(2));
+    if (patch.offset !== undefined) clip.offset = Number(Math.max(-2, Math.min(2, Number(patch.offset) || 0)).toFixed(2));
     if (patch.volume !== undefined) clip.volume = Number(Math.max(0, Math.min(2, Number(patch.volume) || 0)).toFixed(2));
     if (patch.trimStart !== undefined) {
       clip.trimStart = Number(Math.max(0, Math.min(clip.duration - 0.05, Number(patch.trimStart) || 0)).toFixed(2));
@@ -194,8 +200,9 @@ export class AudioTrackManager {
       if (clip.track !== 'voice' || clip.volume <= 0) continue;
       const effDur = this.getEffectiveDuration(clip);
       if (effDur <= 0) continue;
-      const start = Math.max(fromTime, clip.startTime);
-      const end = Math.min(maxTime, clip.startTime + effDur);
+      const effStart = this.getEffectiveStart(clip);
+      const start = Math.max(fromTime, effStart);
+      const end = Math.min(maxTime, effStart + effDur);
       if (end > start) {
         intervals.push([start, end]);
       }
@@ -270,8 +277,9 @@ export class AudioTrackManager {
       const effDur = this.getEffectiveDuration(clip);
       if (effDur <= 0) continue;
 
-      const clipEnd = clip.startTime + effDur;
-      if (clipEnd <= timelineTime || clip.startTime >= maxDuration) continue;
+      const effStart = this.getEffectiveStart(clip);
+      const clipEnd = effStart + effDur;
+      if (clipEnd <= timelineTime || effStart >= maxDuration) continue;
 
       const source = ctx.createBufferSource();
       source.buffer = buffer;
@@ -286,11 +294,11 @@ export class AudioTrackManager {
       let offset = clip.trimStart;
       let playDur = effDur;
 
-      if (clip.startTime >= timelineTime) {
-        when = now + (clip.startTime - timelineTime);
-        playDur = Math.min(effDur, maxDuration - clip.startTime);
+      if (effStart >= timelineTime) {
+        when = now + (effStart - timelineTime);
+        playDur = Math.min(effDur, maxDuration - effStart);
       } else {
-        const elapsed = timelineTime - clip.startTime;
+        const elapsed = timelineTime - effStart;
         offset = clip.trimStart + elapsed;
         playDur = Math.min(effDur - elapsed, maxDuration - timelineTime);
       }
@@ -348,7 +356,8 @@ export class AudioTrackManager {
       const buffer = this.buffers.get(clip.id);
       if (!buffer || this.trackMuted[clip.track]) continue;
       const effDur = this.getEffectiveDuration(clip);
-      if (effDur <= 0 || clip.startTime >= duration) continue;
+      const effStart = this.getEffectiveStart(clip);
+      if (effDur <= 0 || effStart >= duration) continue;
 
       const source = offline.createBufferSource();
       source.buffer = buffer;
@@ -357,9 +366,9 @@ export class AudioTrackManager {
       source.connect(clipGain);
       clipGain.connect(trackNodes[clip.track]);
 
-      const playDur = Math.min(effDur, duration - clip.startTime, buffer.duration - clip.trimStart);
+      const playDur = Math.min(effDur, duration - effStart, buffer.duration - clip.trimStart);
       if (playDur > 0.005) {
-        source.start(clip.startTime, clip.trimStart, playDur);
+        source.start(effStart, clip.trimStart, playDur);
       }
     }
 
@@ -403,6 +412,7 @@ export class AudioTrackManager {
         mimeType: c.mimeType,
         duration: c.duration,
         startTime: c.startTime,
+        offset: Number(c.offset) || 0,
         volume: c.volume,
         trimStart: c.trimStart,
         trimEnd: c.trimEnd
@@ -441,6 +451,7 @@ export class AudioTrackManager {
         mimeType: c.mimeType || 'audio/mpeg',
         duration: Number(c.duration) || 1,
         startTime: Number(c.startTime) || 0,
+        offset: Number(c.offset) || 0,
         volume: c.volume !== undefined ? Number(c.volume) : 1.0,
         trimStart: Number(c.trimStart) || 0,
         trimEnd: c.trimEnd !== undefined ? Number(c.trimEnd) : (Number(c.duration) || 1)
