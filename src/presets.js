@@ -495,5 +495,106 @@ export function spawnPresetKit(presetName, basePos = [0, 0, 0]) {
     return createRobloxPart('Cylinder', { name: `Barrel_${kitCounter++}`, size: [2.0, 3.0, 2.0], color: '#5A6978', material: 'Metal', position: [bx, by + 1.5, bz] });
   }
 
+  // --- Item 25: Classroom Kit (Plastic except glass) ---
+  if (presetName === 'prop-classroom-kit') {
+    const kit = mkGroup('ClassroomKit');
+    kit.userData.isSceneKit = false;
+
+    // 1. Chalkboard 12x6x0.3, bottom at y=3.0 (center 6.0), Plastic 1F3B2F, tray 12x0.2x0.6 fixed 0.4 below
+    const board = new THREE.Group();
+    board.name = 'Chalkboard';
+    board.position.set(0, 0, -10);
+    board.userData = { isRobloxObject: true, className: 'Model' };
+    board.add(createRobloxPart('Block', { name: 'Board', size: [12, 6, 0.3], color: '#1F3B2F', material: 'Plastic', position: [0, 6.0, 0] }));
+    board.add(createRobloxPart('Block', { name: 'Tray', size: [12, 0.2, 0.6], color: '#8A5A2B', material: 'Plastic', position: [0, 2.5, 0.3] }));
+    kit.add(board);
+
+    // 2. Teacher Desk 4x3x2, drawer fronts 1.8x0.9x0.15 at y=1.4 and 2.4 sliding 0..1.5 on Z, 8A5A2B
+    const tdesk = new THREE.Group();
+    tdesk.name = 'TeacherDesk';
+    tdesk.position.set(0, 0, -5);
+    tdesk.userData = { isRobloxObject: true, className: 'Model' };
+    tdesk.add(createRobloxPart('Block', { name: 'DeskBody', size: [4, 3, 2], color: '#8A5A2B', material: 'Plastic', position: [0, 1.5, 0] }));
+    [1.4, 2.4].forEach((dy, idx) => {
+      const dr = createRobloxPart('Block', { name: `DrawerFront_${idx + 1}`, size: [1.8, 0.9, 0.15], color: '#7A4E24', material: 'Plastic', position: [1.0, dy, 1.075] });
+      dr.userData.slideRangeZ = [0, 1.5];
+      tdesk.add(dr);
+    });
+    kit.add(tdesk);
+
+    // 3. Bookshelf 6x7x1.5, four shelves 5.8x0.15x1.4 at 1.5 intervals, sides 0.15, 8A5A2B
+    const bs = new THREE.Group();
+    bs.name = 'Bookshelf';
+    bs.position.set(-10, 0, -10);
+    bs.userData = { isRobloxObject: true, className: 'Model' };
+    bs.add(createRobloxPart('Block', { name: 'SideL', size: [0.15, 7, 1.5], color: '#8A5A2B', material: 'Plastic', position: [-2.925, 3.5, 0] }));
+    bs.add(createRobloxPart('Block', { name: 'SideR', size: [0.15, 7, 1.5], color: '#8A5A2B', material: 'Plastic', position: [2.925, 3.5, 0] }));
+    bs.add(createRobloxPart('Block', { name: 'Back', size: [6, 7, 0.15], color: '#7A4E24', material: 'Plastic', position: [0, 3.5, -0.675] }));
+    [1.5, 3.0, 4.5, 6.0].forEach((sy, idx) => {
+      bs.add(createRobloxPart('Block', { name: `Shelf_${idx + 1}`, size: [5.8, 0.15, 1.4], color: '#8A5A2B', material: 'Plastic', position: [0, sy, 0] }));
+    });
+    kit.add(bs);
+
+    // 4. Classroom Door 4x7x0.4, stiles 0.35, panel 3.3x6.8x0.3 pivot -1.65 (0..90), glass 2.4x3x0.1, lever 0.35x0.16x0.45 pivot -0.25 (0..45)
+    const cdoor = new THREE.Group();
+    cdoor.name = 'ClassroomDoor';
+    cdoor.position.set(10, 0, -10);
+    cdoor.userData = { isRobloxObject: true, className: 'Model' };
+    cdoor.add(createRobloxPart('Block', { name: 'StileL', size: [0.35, 7, 0.4], color: '#6E4722', material: 'Plastic', position: [-1.825, 3.5, 0] }));
+    cdoor.add(createRobloxPart('Block', { name: 'StileR', size: [0.35, 7, 0.4], color: '#6E4722', material: 'Plastic', position: [1.825, 3.5, 0] }));
+    cdoor.add(createRobloxPart('Block', { name: 'Head', size: [4, 0.2, 0.4], color: '#6E4722', material: 'Plastic', position: [0, 6.9, 0] }));
+    const cpanel = createRobloxPart('Block', {
+      name: 'DoorPanel',
+      size: [3.3, 6.8, 0.3],
+      color: '#8A5A2B',
+      material: 'Plastic',
+      position: [0, 3.4, 0],
+      pivot: [-1.65, 0, 0]
+    });
+    cpanel.userData.hingeRangeDeg = [0, 90];
+    const cglass = createRobloxPart('Block', {
+      name: 'DoorGlass',
+      size: [2.4 / 3.3, 3.0 / 6.8, 0.1 / 0.3],
+      color: '#9CB8D4',
+      material: 'Glass',
+      transparency: 0.65,
+      position: [0, 1.3 / 6.8, 0]
+    });
+    const clever = createRobloxPart('Block', {
+      name: 'Lever',
+      size: [0.35 / 3.3, 0.16 / 6.8, 0.45 / 0.3],
+      color: '#C7CCD1',
+      material: 'Plastic',
+      position: [1.2 / 3.3, -0.3 / 6.8, 0.25 / 0.3],
+      pivot: [-0.25, 0, 0]
+    });
+    clever.userData.hingeRangeDeg = [0, 45];
+    cpanel.add(cglass, clever);
+    cdoor.add(cpanel);
+    kit.add(cdoor);
+
+    // 5. Corridor Locker Run 12x6.5x1.5, six doors 1.9x5.5x0.15 pivot -0.95 (0..90), Plastic 5F7182
+    const lrun = new THREE.Group();
+    lrun.name = 'CorridorLockerRun';
+    lrun.position.set(0, 0, 4);
+    lrun.userData = { isRobloxObject: true, className: 'Model' };
+    lrun.add(createRobloxPart('Block', { name: 'Carcass', size: [12, 6.5, 1.35], color: '#5F7182', material: 'Plastic', position: [0, 3.25, -0.075] }));
+    for (let i = 0; i < 6; i++) {
+      const dx = -5.0 + i * 2.0;
+      const ld = createRobloxPart('Block', {
+        name: `LockerDoor_${i + 1}`,
+        size: [1.9, 5.5, 0.15],
+        color: '#6C8094',
+        material: 'Plastic',
+        position: [dx, 3.25, 0.675],
+        pivot: [-0.95, 0, 0]
+      });
+      ld.userData.hingeRangeDeg = [0, 90];
+      lrun.add(ld);
+    }
+    kit.add(lrun);
+    return kit;
+  }
+
   return createRobloxPart('Block', { position: [bx, by + 0.5, bz] });
 }
