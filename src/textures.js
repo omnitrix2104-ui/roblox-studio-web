@@ -63,6 +63,172 @@ export function createStudTexture(repeatX = 1, repeatY = 1, isBaseplate = false)
   return tex;
 }
 
+export const FACE_TYPES = [
+  'smile', 'shocked', 'angry', 'cool',
+  'sad', 'scared', 'neutral', 'confused',
+  'laughing', 'crying', 'determined', 'tired'
+];
+
+export function drawFaceOnCanvas(ctx, faceType = 'smile', size = 256) {
+  const cx = size / 2;
+  const cy = size / 2;
+  ctx.save();
+  ctx.fillStyle = '#111111';
+  ctx.strokeStyle = '#111111';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const drawEyes = (dy = -26, rx = 12, ry = 22) => {
+    ctx.beginPath();
+    ctx.ellipse(cx - 42, cy + dy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 42, cy + dy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  if (faceType === 'smile') {
+    drawEyes(-26, 12, 22);
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 6, 48, 0.2 * Math.PI, 0.8 * Math.PI);
+    ctx.stroke();
+  } else if (faceType === 'shocked') {
+    ctx.fillStyle = '#F2F2EE';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(cx - 44, cy - 26, 24, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 44, cy - 26, 24, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#111111';
+    ctx.beginPath();
+    ctx.arc(cx - 44, cy - 26, 9, 0, Math.PI * 2);
+    ctx.arc(cx + 44, cy - 26, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 40, 22, 30, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (faceType === 'angry') {
+    drawEyes(-16, 12, 18);
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.moveTo(cx - 66, cy - 54); ctx.lineTo(cx - 18, cy - 34);
+    ctx.moveTo(cx + 66, cy - 54); ctx.lineTo(cx + 18, cy - 34);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy + 62, 42, 1.2 * Math.PI, 1.8 * Math.PI);
+    ctx.stroke();
+  } else if (faceType === 'cool') {
+    ctx.fillRect(cx - 82, cy - 46, 68, 38);
+    ctx.fillRect(cx + 14, cy - 46, 68, 38);
+    ctx.fillRect(cx - 16, cy - 36, 32, 10);
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 12, 38, 0.15 * Math.PI, 0.72 * Math.PI);
+    ctx.stroke();
+  } else if (faceType === 'sad') {
+    drawEyes(-20, 12, 19);
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(cx - 64, cy - 46); ctx.lineTo(cx - 24, cy - 60);
+    ctx.moveTo(cx + 64, cy - 46); ctx.lineTo(cx + 24, cy - 60);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy + 68, 42, 1.22 * Math.PI, 1.78 * Math.PI);
+    ctx.stroke();
+  } else if (faceType === 'scared') {
+    ctx.fillStyle = '#F2F2EE';
+    ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.arc(cx - 44, cy - 26, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 44, cy - 26, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#111111';
+    ctx.beginPath(); ctx.arc(cx - 44, cy - 26, 6, 0, Math.PI * 2); ctx.arc(cx + 44, cy - 26, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(cx - 42, cy + 44);
+    ctx.lineTo(cx - 22, cy + 32);
+    ctx.lineTo(cx, cy + 46);
+    ctx.lineTo(cx + 22, cy + 32);
+    ctx.lineTo(cx + 42, cy + 44);
+    ctx.stroke();
+  } else if (faceType === 'neutral') {
+    drawEyes(-24, 11, 20);
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(cx - 38, cy + 36);
+    ctx.lineTo(cx + 38, cy + 36);
+    ctx.stroke();
+  } else if (faceType === 'confused') {
+    ctx.beginPath();
+    ctx.ellipse(cx - 42, cy - 24, 11, 21, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 42, cy - 20, 11, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(cx - 64, cy - 58); ctx.lineTo(cx - 20, cy - 52);
+    ctx.moveTo(cx + 20, cy - 42); ctx.lineTo(cx + 64, cy - 58);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 34, cy + 40);
+    ctx.quadraticCurveTo(cx - 8, cy + 24, cx + 12, cy + 42);
+    ctx.quadraticCurveTo(cx + 28, cy + 52, cx + 40, cy + 34);
+    ctx.stroke();
+  } else if (faceType === 'laughing') {
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.arc(cx - 42, cy - 18, 18, 1.15 * Math.PI, 1.85 * Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 42, cy - 18, 18, 1.15 * Math.PI, 1.85 * Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy + 16, 52, 0.08 * Math.PI, 0.92 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#F2F2EE';
+    ctx.fillRect(cx - 38, cy + 20, 76, 16);
+  } else if (faceType === 'crying') {
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(cx - 58, cy - 30); ctx.lineTo(cx - 26, cy - 16);
+    ctx.moveTo(cx + 58, cy - 30); ctx.lineTo(cx + 26, cy - 16);
+    ctx.stroke();
+    ctx.fillStyle = '#55A8E8';
+    ctx.fillRect(cx - 52, cy - 14, 18, 56);
+    ctx.fillRect(cx + 34, cy - 14, 18, 56);
+    ctx.fillStyle = '#111111';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 62, 34, 1.2 * Math.PI, 1.8 * Math.PI);
+    ctx.stroke();
+  } else if (faceType === 'determined') {
+    drawEyes(-18, 13, 17);
+    ctx.lineWidth = 13;
+    ctx.beginPath();
+    ctx.moveTo(cx - 66, cy - 48); ctx.lineTo(cx - 18, cy - 30);
+    ctx.moveTo(cx + 66, cy - 48); ctx.lineTo(cx + 18, cy - 30);
+    ctx.stroke();
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(cx - 36, cy + 36);
+    ctx.lineTo(cx + 36, cy + 28);
+    ctx.stroke();
+  } else if (faceType === 'tired') {
+    ctx.lineWidth = 10;
+    ctx.fillRect(cx - 58, cy - 28, 32, 16);
+    ctx.fillRect(cx + 26, cy - 28, 32, 16);
+    ctx.beginPath();
+    ctx.arc(cx - 42, cy - 10, 18, 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 42, cy - 10, 18, 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 44, 18, 12, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // Crisp flat 256x256 front-only Roblox face decal (transparent background, ZERO highlights/shading/gradients)
 export function createFaceDecalTexture(faceType = 'smile') {
   const size = 256;
@@ -71,82 +237,7 @@ export function createFaceDecalTexture(faceType = 'smile') {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, size, size);
-
-  const cx = 128;
-  const cy = 128;
-
-  if (faceType === 'smile') {
-    // Classic flat Roblox ":)" — no eye highlights, no shading
-    ctx.fillStyle = '#111111';
-    ctx.beginPath();
-    ctx.ellipse(cx - 42, cy - 26, 12, 22, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + 42, cy - 26, 12, 22, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 12;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy + 6, 48, 0.2 * Math.PI, 0.8 * Math.PI);
-    ctx.stroke();
-  } else if (faceType === 'shocked') {
-    // Flat "O_O" shocked face — no shading
-    ctx.fillStyle = '#F2F2EE';
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.arc(cx - 44, cy - 26, 24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx + 44, cy - 26, 24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#111111';
-    ctx.beginPath();
-    ctx.arc(cx - 44, cy - 26, 9, 0, Math.PI * 2);
-    ctx.arc(cx + 44, cy - 26, 9, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 40, 22, 30, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (faceType === 'angry') {
-    // Flat ">:(" angry face — no shading
-    ctx.fillStyle = '#111111';
-    ctx.beginPath();
-    ctx.ellipse(cx - 40, cy - 16, 12, 18, 0, 0, Math.PI * 2);
-    ctx.ellipse(cx + 40, cy - 16, 12, 18, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 12;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx - 66, cy - 54);
-    ctx.lineTo(cx - 18, cy - 34);
-    ctx.moveTo(cx + 66, cy - 54);
-    ctx.lineTo(cx + 18, cy - 34);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy + 62, 42, 1.2 * Math.PI, 1.8 * Math.PI);
-    ctx.stroke();
-  } else if (faceType === 'cool') {
-    // Flat sunglasses face — ZERO glossy highlight streaks
-    ctx.fillStyle = '#111111';
-    ctx.fillRect(cx - 82, cy - 46, 68, 38);
-    ctx.fillRect(cx + 14, cy - 46, 68, 38);
-    ctx.fillRect(cx - 16, cy - 36, 32, 10);
-
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 11;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy + 12, 38, 0.15 * Math.PI, 0.72 * Math.PI);
-    ctx.stroke();
-  }
+  drawFaceOnCanvas(ctx, faceType, size);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

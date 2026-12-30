@@ -6,7 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
-import { BRICK_COLORS, createStudTexture, createTextBubbleTexture, createSpawnDecalTexture, createSignTexture } from './textures.js';
+import { BRICK_COLORS, FACE_TYPES, drawFaceOnCanvas, createStudTexture, createTextBubbleTexture, createSpawnDecalTexture, createSignTexture } from './textures.js';
 import { createRobloxPart, createRobloxMaterial, createTextBubble, MATERIAL_TYPES, MATERIAL_DEFAULTS } from './parts.js';
 import {
   createR6Rig,
@@ -1707,7 +1707,7 @@ function renderProperties() {
 
     const faceSel = document.createElement('select');
     faceSel.className = 'prop-select';
-    ['smile', 'shocked', 'angry', 'cool'].forEach((f) => {
+    FACE_TYPES.forEach((f) => {
       const opt = document.createElement('option');
       opt.value = f;
       opt.textContent = f.charAt(0).toUpperCase() + f.slice(1);
