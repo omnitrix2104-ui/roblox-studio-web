@@ -596,5 +596,64 @@ export function spawnPresetKit(presetName, basePos = [0, 0, 0]) {
     return kit;
   }
 
+  // --- Item 26: Indoor Props ---
+  if (presetName === 'prop-ceiling-lamp') {
+    const g = mkGroup('CeilingLamp');
+    g.add(createRobloxPart('Block', { name: 'Plate', size: [3, 0.2, 3], color: '#D8DCE0', material: 'Plastic', position: [0, 8.0, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Stem', size: [0.2, 1.6, 0.2], color: '#5A5E63', material: 'Metal', position: [0, 7.2, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Shade', size: [2.4, 0.8, 2.4], color: '#ECE9DF', material: 'Plastic', position: [0, 6.4, 0] }));
+    const bulb = createRobloxPart('Block', { name: 'Bulb', size: [1.2, 0.2, 1.2], color: '#FFF1C9', material: 'Neon', position: [0, 6.1, 0] });
+    bulb.userData.isPractical = true;
+    bulb.userData.practicalGroup = 'BUILDING';
+    bulb.userData.practicalColor = '#FFF1C9';
+    g.add(bulb);
+    return g;
+  }
+
+  if (presetName === 'prop-table-lamp') {
+    const g = mkGroup('TableLamp');
+    g.add(createRobloxPart('Block', { name: 'Base', size: [0.8, 0.15, 0.8], color: '#4A4D52', material: 'Metal', position: [0, 0.075, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Stem', size: [0.15, 1.2, 0.15], color: '#5A5E63', material: 'Metal', position: [0, 0.75, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Shade', size: [1.2, 0.9, 1.2], color: '#EDE2C8', material: 'Fabric', position: [0, 1.75, 0] }));
+    const bulb = createRobloxPart('Block', { name: 'Bulb', size: [0.35, 0.35, 0.35], color: '#FFDF9E', material: 'Neon', position: [0, 1.55, 0] });
+    bulb.userData.isPractical = true;
+    bulb.userData.practicalGroup = 'BUILDING';
+    bulb.userData.practicalColor = '#FFDF9E';
+    g.add(bulb);
+    return g;
+  }
+
+  if (presetName === 'prop-rug') {
+    return createRobloxPart('Block', { name: `Rug_${kitCounter++}`, size: [8, 0.08, 6], color: '#7A3B3B', material: 'Fabric', position: [bx, by + 0.04, bz] });
+  }
+
+  if (presetName === 'prop-curtains') {
+    const g = mkGroup('Curtains');
+    g.add(createRobloxPart('Block', { name: 'PanelL', size: [2.9, 5, 0.25], color: '#C9C2B4', material: 'Fabric', position: [-1.55, 2.5, 0] }));
+    g.add(createRobloxPart('Block', { name: 'PanelR', size: [2.9, 5, 0.25], color: '#C9C2B4', material: 'Fabric', position: [1.55, 2.5, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Rod', size: [6.4, 0.12, 0.12], color: '#4A4D52', material: 'Metal', position: [0, 5.2, 0] }));
+    return g;
+  }
+
+  if (presetName === 'prop-sofa') {
+    const g = mkGroup('Sofa');
+    g.add(createRobloxPart('Block', { name: 'Base', size: [7, 0.8, 3], color: '#4C6B8A', material: 'Fabric', position: [0, 0.4, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Back', size: [7, 1.8, 0.5], color: '#435E7A', material: 'Fabric', position: [0, 1.7, -1.25] }));
+    g.add(createRobloxPart('Block', { name: 'ArmL', size: [0.6, 1.4, 3], color: '#435E7A', material: 'Fabric', position: [-3.2, 1.5, 0] }));
+    g.add(createRobloxPart('Block', { name: 'ArmR', size: [0.6, 1.4, 3], color: '#435E7A', material: 'Fabric', position: [3.2, 1.5, 0] }));
+    [-1.95, 0, 1.95].forEach((cx, i) => {
+      g.add(createRobloxPart('Block', { name: `Cushion_${i + 1}`, size: [2.1, 0.4, 2.6], color: '#587899', material: 'Fabric', position: [cx, 1.0, 0.1] }));
+    });
+    return g;
+  }
+
+  if (presetName === 'prop-counter') {
+    const g = mkGroup('Counter');
+    g.add(createRobloxPart('Block', { name: 'Carcass', size: [8, 2.8, 2.0], color: '#8A5A2B', material: 'Wood', position: [0, 1.4, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Top', size: [8.2, 0.2, 2.2], color: '#2E3138', material: 'Concrete', position: [0, 2.9, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Sink', size: [2, 0.1, 1.4], color: '#B0B6BE', material: 'Metal', position: [-2, 3.02, 0] }));
+    return g;
+  }
+
   return createRobloxPart('Block', { position: [bx, by + 0.5, bz] });
 }
