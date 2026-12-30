@@ -662,6 +662,7 @@ function serializeObjectNode(obj) {
     limbPose: obj.userData?.isR6Rig ? captureRigPose(obj) : null,
     activeAnim: obj.userData?.activeAnim || 'idle',
     blendTime: obj.userData?.isR6Rig ? Number(obj.userData.blendTime ?? 0.25) : undefined,
+    lookAt: obj.userData?.isR6Rig && obj.userData?.lookAt ? { ...obj.userData.lookAt } : undefined,
     customShirtDataUrl: obj.userData?.customShirtDataUrl || null,
     customPantsDataUrl: obj.userData?.customPantsDataUrl || null,
     customFaceDataUrl: obj.userData?.customFaceDataUrl || null,
@@ -739,6 +740,7 @@ function deserializeObjectNode(it) {
     obj = createR6Rig(it.rigPreset || 'Noob', it.position || [0, 0, 0]);
     obj.userData.activeAnim = it.activeAnim || 'idle';
     obj.userData.blendTime = it.blendTime !== undefined ? Math.max(0, Math.min(2, Number(it.blendTime))) : 0.25;
+    if (it.lookAt && typeof it.lookAt === 'object') obj.userData.lookAt = { ...it.lookAt };
     // Restore saved limb pose BEFORE activeAnim so posed rigs never snap back on reload!
     if (it.limbPose?.jointRotations) {
       applyRigPose(obj, it.limbPose);
@@ -1856,6 +1858,47 @@ function renderProperties() {
     handIkWrap.append(snapHandBtn, gripBtn, grLbl);
     addRow('Hand IK', handIkWrap);
 
+    // Item 34: Look At (None | Camera | Object, weight 0..1 default 1, yaw ±60°, neck ±30°, pitch ±25°, eye ±20°)
+    const lookCfg = obj.userData.lookAt || { targetRef: null, weight: 1, yaw: 0, pitch: 0 };
+    const lookWrap = document.createElement('div');
+    lookWrap.style.cssText = 'display:flex;gap:4px;align-items:center;width:100%;';
+    const lookSel = document.createElement('select');
+    lookSel.id = 'prop-look-at-select';
+    lookSel.className = 'prop-select';
+    lookSel.style.flex = '1';
+    const optNone = document.createElement('option'); optNone.value = ''; optNone.textContent = 'None';
+    const optCam = document.createElement('option'); optCam.value = 'Camera'; optCam.textContent = 'Camera';
+    lookSel.append(optNone, optCam);
+    workspace.children.forEach((cand) => {
+      if (cand === obj || !cand.userData?.isRobloxObject) return;
+      ensurePlaceId(cand);
+      const o = document.createElement('option');
+      o.value = cand.userData.placeId;
+      o.textContent = cand.name;
+      lookSel.appendChild(o);
+    });
+    lookSel.value = lookCfg.targetRef || '';
+    const lookW = document.createElement('input');
+    lookW.type = 'number'; lookW.id = 'prop-look-at-weight';
+    lookW.min = '0'; lookW.max = '1'; lookW.step = '0.05';
+    lookW.value = String(lookCfg.weight ?? 1);
+    lookW.className = 'prop-input'; lookW.style.width = '46px';
+    const saveLookAt = () => {
+      const targetRef = lookSel.value || null;
+      const weight = Math.max(0, Math.min(1, parseFloat(lookW.value) || 0));
+      const next = targetRef ? { targetRef, weight, yaw: 0, pitch: 0 } : null;
+      obj.userData.lookAt = next;
+      if (next) applyLookAtForRig(obj, next, camera);
+      const curK = animator.getKeyframesFor(obj).find((k) => Math.abs(k.time - playTime) < 0.03);
+      if (curK) curK.lookAt = next ? { ...next } : undefined;
+      markDirty();
+    };
+    lookSel.onchange = () => { pushUndo(); saveLookAt(); };
+    lookW.oninput = saveLookAt;
+    lookW.onchange = () => { pushUndo(); saveLookAt(); };
+    lookWrap.append(lookSel, lookW);
+    addRow('Look At', lookWrap);
+
     // Per-Limb Body Colors
     const limbColorsWrap = document.createElement('div');
     limbColorsWrap.style.display = 'grid';
@@ -2895,6 +2938,41 @@ function _blendRigClipIfSwitching(rig, evalTime) {
   });
 }
 
+const _laHeadPos = new THREE.Vector3();
+const _laTargetPos = new THREE.Vector3();
+const _laLocal = new THREE.Vector3();
+const _laParentQ = new THREE.Quaternion();
+function applyLookAtForRig(rig, cfg, activeCam) {
+  if (!rig?.userData?.limbs || !cfg?.targetRef) return;
+  const w = Math.max(0, Math.min(1, Number(cfg.weight ?? 1)));
+  if (w <= 0.001) return;
+  const head = rig.userData.limbs.Head;
+  if (!head || !head.parent) return;
+  let targetObj = null;
+  if (cfg.targetRef === 'Camera') targetObj = activeCam || camera;
+  else targetObj = workspace.children.find((c) => c.userData?.placeId === cfg.targetRef || c.name === cfg.targetRef);
+  if (!targetObj) return;
+  rig.updateMatrixWorld(true);
+  head.getWorldPosition(_laHeadPos);
+  targetObj.getWorldPosition(_laTargetPos);
+  head.parent.getWorldQuaternion(_laParentQ);
+  _laLocal.subVectors(_laTargetPos, _laHeadPos).applyQuaternion(_laParentQ.invert());
+  const rawYawDeg = THREE.MathUtils.radToDeg(Math.atan2(_laLocal.x, Math.max(0.001, Math.abs(_laLocal.z))));
+  const horiz = Math.hypot(_laLocal.x, _laLocal.z);
+  const rawPitchDeg = THREE.MathUtils.radToDeg(-Math.atan2(_laLocal.y, Math.max(0.001, horiz)));
+  const clampedYaw = THREE.MathUtils.clamp(rawYawDeg, -60, 60) * w;
+  const clampedPitch = THREE.MathUtils.clamp(rawPitchDeg, -25, 25) * w;
+  const neckYaw = THREE.MathUtils.clamp(clampedYaw * 0.5, -30, 30);
+  const eyeYaw = THREE.MathUtils.clamp(rawYawDeg - clampedYaw, -20, 20) * w;
+  cfg.yaw = Number(clampedYaw.toFixed(1));
+  cfg.pitch = Number(clampedPitch.toFixed(1));
+  head.rotation.y = THREE.MathUtils.degToRad(clampedYaw * 0.5 + neckYaw);
+  head.rotation.x = THREE.MathUtils.degToRad(clampedPitch);
+  if (rig.userData.faceDecalMesh) {
+    rig.userData.faceDecalMesh.position.x = (eyeYaw / 20) * 0.08;
+  }
+}
+
 // --- Frame Evaluation (Timeline + Rigs + Time-of-Day + Practical Events) ---
 function evaluateSceneAt(time) {
   const evalTime = stepped15Fps ? Math.floor(time * 15) / 15 : time;
@@ -2912,6 +2990,8 @@ function evaluateSceneAt(time) {
       const extras = animator.getActiveRigExtras(child, evalTime);
       if (extras.footIK) applyFootIKForRig(child, extras.footIK);
       if (extras.handIK) applyHandIKForRig(child, extras.handIK);
+      const activeLook = extras.lookAt || child.userData.lookAt;
+      if (activeLook) applyLookAtForRig(child, activeLook, camera);
     }
   });
 
