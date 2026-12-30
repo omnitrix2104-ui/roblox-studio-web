@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Roblox Studio Web — World &amp; Shorts Animator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='6' width='20' height='20' rx='4' transform='rotate(12 16 16)' fill='%2300a2ff' stroke='%2366ccff' stroke-width='2'/%3E%3C/svg%3E" />
-  <script type="module" crossorigin src="./assets/index-BJjBQX5F.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CVosPV4J.css">
+  <script type="module" crossorigin src="./assets/index-FX2W7Dti.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DcVyg8vN.css">
 </head>
 <body>
   <div id="app">
@@ -184,9 +184,11 @@
             <label class="snap-control" title="Easing curve for new / selected keyframe">
               <span>Easing</span>
               <select id="ribbon-easing-select">
-                <option value="linear">Linear</option>
+                <option value="cut">Cut</option>
+                <option value="linear" selected>Linear</option>
                 <option value="ease-in">Ease In</option>
                 <option value="ease-out">Ease Out</option>
+                <option value="ease-in-out">Ease In-Out</option>
                 <option value="hold">Hold</option>
               </select>
             </label>
@@ -315,8 +317,16 @@
           <div class="toolbox-section">
             <div class="section-title">Props (Boxes / Cyl / Wedge)</div>
             <div class="toolbox-grid">
-              <button class="tb-card" data-preset="prop-door"><span>🚪</span>Door<small>5.5 tall</small></button>
+              <button class="tb-card" data-preset="prop-door"><span>🚪</span>Door<small>Hinged 90°</small></button>
+              <button class="tb-card" data-preset="prop-door-handle"><span>🔑</span>Door Handle<small>Lever 45°</small></button>
               <button class="tb-card" data-preset="prop-window"><span>🪟</span>Window<small>3×3</small></button>
+              <button class="tb-card" data-preset="prop-school-desk"><span>🎒</span>School Desk<small>2×2.5×2</small></button>
+              <button class="tb-card" data-preset="prop-locker-bank"><span>🗄️</span>Locker Bank<small>3× Hinged</small></button>
+              <button class="tb-card" data-preset="prop-dresser"><span>🗃️</span>Dresser<small>3 Drawers</small></button>
+              <button class="tb-card" data-preset="prop-fridge"><span>🧊</span>Fridge<small>Split 4.5</small></button>
+              <button class="tb-card" data-preset="prop-shelf"><span>📚</span>Shelf<small>3×6×1</small></button>
+              <button class="tb-card" data-preset="prop-pillow"><span>🛌</span>Pillow<small>2.4×0.45</small></button>
+              <button class="tb-card" data-preset="prop-blanket"><span>🛏️</span>Blanket<small>Foot Drop</small></button>
               <button class="tb-card" data-preset="prop-lamp"><span>💡</span>Lamp Post<small>Street</small></button>
               <button class="tb-card" data-preset="prop-bin"><span>🗑</span>Bin<small>Street</small></button>
               <button class="tb-card" data-preset="prop-bench"><span>🪑</span>Bench<small>Street</small></button>
@@ -425,14 +435,15 @@
           <div class="dock-pane active" id="dock-timeline">
             <div class="tl-subbar">
               <div class="tl-subbar-left">
-                <button id="tl-add-key" class="tl-btn accent">◆ Keyframe</button>
-                <button id="tl-key-pose-btn" class="tl-btn" title="Key all R6 joint rotations at playhead for blended custom animation">🦴 Key Pose</button>
+                <button id="tl-add-key" class="tl-btn accent" title="Key selected object or limb (captures full R6 pose automatically)">◆ Keyframe</button>
                 <label class="tl-inline-label">
                   Easing
                   <select id="tl-easing-select" class="tl-select">
-                    <option value="linear">Linear</option>
+                    <option value="cut">Cut</option>
+                    <option value="linear" selected>Linear</option>
                     <option value="ease-in">Ease In</option>
                     <option value="ease-out">Ease Out</option>
+                    <option value="ease-in-out">Ease In-Out</option>
                     <option value="hold">Hold</option>
                   </select>
                 </label>
@@ -468,9 +479,11 @@
               <label class="tl-inline-label">
                 Easing
                 <select id="kf-insp-easing" class="tl-select">
+                  <option value="cut">Cut</option>
                   <option value="linear">Linear</option>
                   <option value="ease-in">Ease In</option>
                   <option value="ease-out">Ease Out</option>
+                  <option value="ease-in-out">Ease In-Out</option>
                   <option value="hold">Hold</option>
                 </select>
               </label>
@@ -524,6 +537,7 @@
                 </label>
               </div>
               <div class="tl-subbar-left">
+                <button id="btn-add-light-key" class="tl-btn mini accent" title="Add time-of-day lighting keyframe at playhead">◆ + Light Key</button>
                 <button id="btn-rescan-lights" class="tl-btn mini">↻ Scan Fixtures</button>
               </div>
             </div>
