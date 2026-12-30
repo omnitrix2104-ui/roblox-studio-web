@@ -156,6 +156,41 @@ export class KeyframeAnimator {
     return this.tracks.get(obj.uuid) || [];
   }
 
+  // Resolves an object's keyframe entries including R6 limb keys stored in the parent rig track's jointRotations[limbName].
+  getResolvedKeyframeEntries(obj) {
+    if (!obj) return [];
+    const direct = (this.tracks.get(obj.uuid) || []).map((key, index) => ({
+      ownerObj: obj,
+      index,
+      key,
+      source: 'direct'
+    }));
+
+    const isLimb = Boolean(obj.userData?.isRobloxLimb && obj.userData?.parentRig);
+    if (!isLimb) return direct;
+
+    const rig = obj.userData.parentRig;
+    const limbName = obj.name;
+    const rigKeys = this.tracks.get(rig.uuid) || [];
+    const merged = [...direct];
+
+    rigKeys.forEach((key, index) => {
+      if (!key?.jointRotations || !Array.isArray(key.jointRotations[limbName])) return;
+      const dupIdx = merged.findIndex((e) => Math.abs(e.key.time - key.time) < 0.03);
+      if (dupIdx < 0) {
+        merged.push({
+          ownerObj: rig,
+          index,
+          key,
+          source: 'rig'
+        });
+      }
+    });
+
+    merged.sort((a, b) => a.key.time - b.key.time);
+    return merged;
+  }
+
   clearFor(obj) {
     if (!obj) return;
     this.tracks.delete(obj.uuid);

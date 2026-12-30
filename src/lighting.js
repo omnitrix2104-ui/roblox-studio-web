@@ -4,6 +4,14 @@ function lerpColor(c0, c1, t) {
   return new THREE.Color().copy(c0).lerp(c1, Math.max(0, Math.min(1, t)));
 }
 
+export const TONE_MAPPING_MAP = {
+  Auto: THREE.ACESFilmicToneMapping,
+  ACES: THREE.ACESFilmicToneMapping,
+  AgX: THREE.AgXToneMapping ?? THREE.ACESFilmicToneMapping,
+  Neutral: THREE.NeutralToneMapping ?? THREE.ACESFilmicToneMapping,
+  None: THREE.NoToneMapping
+};
+
 export const DAY_PRESET = {
   mode: 'day',
   sunOn: true,
@@ -12,8 +20,12 @@ export const DAY_PRESET = {
   sunElevationDeg: 55,
   skyHorizon: [0.55, 0.72, 0.92],
   skyTop: [0.32, 0.55, 0.88],
-  ambientIntensity: 0.45,
-  fogDensity: 0.010,
+  ambientIntensity: 1.0,
+  ambientColor: null, // follows skyHorizon by day
+  fogDensity: 0.15,
+  fogStart: 40,
+  fogEnd: 160,
+  exposureEV: 0.0,
   exposure: 1.0,
   practicalsOn: false,
   windowEmissive: 0.0,
@@ -23,16 +35,20 @@ export const DAY_PRESET = {
 export const NIGHT_PRESET = {
   mode: 'night',
   sunOn: false,
-  moonIntensity: 1.85,
-  moonColor: [0.68, 0.78, 1.0],
-  moonElevationDeg: 40,
-  skyHorizon: [0.22, 0.30, 0.50],
-  skyTop: [0.12, 0.18, 0.36],
-  ambientIntensity: 0.92,
-  fogDensity: 0.007,
-  exposure: 1.75,
+  moonIntensity: 0.15,
+  moonColor: [0.78, 0.86, 1.0],
+  moonElevationDeg: 35,
+  skyHorizon: [0.018, 0.028, 0.055],
+  skyTop: [0.006, 0.010, 0.024],
+  ambientIntensity: 0.35,
+  ambientColor: '#1A2340',
+  fogDensity: 0.15,
+  fogStart: 40,
+  fogEnd: 160,
+  exposureEV: 0.0,
+  exposure: 1.0,
   practicalsOn: true,
-  windowEmissive: 1.1,
+  windowEmissive: 0.9,
   neonEmissive: 1.6
 };
 
@@ -86,6 +102,18 @@ export class LightingController {
     this.hour = 14.0; // 0..24
     this.fogEnabled = true;
 
+    // Item 17: Exposure EV, Tone Mapping, Ambient, Moon & Linear Fog
+    this.exposureEV = 0.0; // -4..+4
+    this.toneMapping = 'ACES'; // 'Auto' | 'ACES' | 'AgX' | 'Neutral' | 'None'
+    this.ambientIntensity = DAY_PRESET.ambientIntensity; // 0..2 (1.0 day, 0.35 night)
+    this.ambientColor = null; // null = follow sky horizon by day, '#1A2340' at night
+    this.nightAmbientColor = '#1A2340';
+    this.moonIntensity = NIGHT_PRESET.moonIntensity; // 0..2 (default 0.15)
+    this.fogDensity = 0.15; // 0..1 (0 = none)
+    this.fogColor = null; // null = sky horizon at current hour
+    this.fogStart = 40; // 10..200 studs
+    this.fogEnd = 160; // 40..500 studs
+
     // Group states: null = follow preset/auto, true/false = explicit override
     this.groupOverrides = { STREET: null, BUILDING: null, VEHICLE: null };
     // Per-light overrides keyed by practical id: { on: bool|null, intensity: number }
@@ -105,6 +133,7 @@ export class LightingController {
     this._currentWindowEmissive = 0.0;
     this._currentNeonEmissive = 0.0;
     this._currentPracticalsDefaultOn = false;
+    this._lastSkyHorizon = new THREE.Color(...DAY_PRESET.skyHorizon);
     this._eventCounter = 1;
     this._lightKeyCounter = 1;
   }
@@ -113,39 +142,123 @@ export class LightingController {
     return this._currentSunElevDeg;
   }
 
+  applyToneMapping() {
+    if (!this.renderer) return;
+    const mode = TONE_MAPPING_MAP[this.toneMapping] !== undefined ? this.toneMapping : 'ACES';
+    this.toneMapping = mode;
+    this.renderer.toneMapping = TONE_MAPPING_MAP[mode];
+    this.renderer.toneMappingExposure = Math.pow(2, Math.max(-4, Math.min(4, Number(this.exposureEV) || 0)));
+  }
+
+  setExposureEV(ev) {
+    this.exposureEV = Math.max(-4, Math.min(4, Number(ev) || 0));
+    this.applyToneMapping();
+  }
+
+  setToneMapping(mode) {
+    this.toneMapping = TONE_MAPPING_MAP[mode] !== undefined ? mode : 'ACES';
+    this.applyToneMapping();
+  }
+
+  setAmbient({ intensity, color } = {}) {
+    if (intensity !== undefined) {
+      this.ambientIntensity = Math.max(0, Math.min(2, Number(intensity)));
+      this.hemiLight.intensity = this.ambientIntensity;
+    }
+    if (color !== undefined) {
+      if (color === null || color === '') {
+        this.ambientColor = null;
+      } else {
+        this.ambientColor = color;
+        if (this.mode === 'night' || this._currentSunElevDeg < 2) {
+          this.nightAmbientColor = color;
+        }
+      }
+      const c = this.ambientColor ? new THREE.Color(this.ambientColor) : this._lastSkyHorizon.clone();
+      this.hemiLight.color.copy(c);
+      this.hemiLight.groundColor.copy(c).multiplyScalar(0.65);
+    }
+  }
+
+  setMoonIntensity(val) {
+    this.moonIntensity = Math.max(0, Math.min(2, Number(val)));
+    if (this.mode === 'night' || this._currentSunElevDeg < 2) {
+      this.sunLight.intensity = this.moonIntensity;
+    }
+  }
+
+  setFog({ density, color, start, end } = {}) {
+    if (density !== undefined) this.fogDensity = Math.max(0, Math.min(1, Number(density)));
+    if (color !== undefined) this.fogColor = color === null || color === '' ? null : color;
+    if (start !== undefined) this.fogStart = Math.max(10, Math.min(200, Number(start)));
+    if (end !== undefined) this.fogEnd = Math.max(40, Math.min(500, Number(end)));
+    if (this.fogEnd < this.fogStart + 5) this.fogEnd = this.fogStart + 5;
+    this._applyLinearFog(this._lastSkyHorizon);
+  }
+
+  _applyLinearFog(skyHorizon) {
+    if (!this.fogEnabled || this.fogDensity <= 0.0001) {
+      this.scene.fog = null;
+      return;
+    }
+    const baseColor = this.fogColor ? new THREE.Color(this.fogColor) : skyHorizon;
+    const near = Math.max(10, Math.min(200, this.fogStart));
+    const baseFar = Math.max(near + 5, Math.min(500, this.fogEnd));
+    // Density 0.15 matches exact [near..baseFar]; higher density pulls far closer, lower pushes it farther
+    const densityScale = 0.15 / Math.max(0.03, this.fogDensity);
+    const far = Math.max(near + 5, near + (baseFar - near) * densityScale);
+    if (this.scene.fog && this.scene.fog.isFog) {
+      this.scene.fog.color.copy(baseColor);
+      this.scene.fog.near = near;
+      this.scene.fog.far = far;
+    } else {
+      this.scene.fog = new THREE.Fog(baseColor.getHex(), near, far);
+    }
+  }
+
   // Compute smooth continuous lighting values for hour ∈ [0, 24]
   computeAutoState(hour) {
     const h = ((hour % 24) + 24) % 24;
     // Solar elevation curve: sunrise ~6:00, noon ~12:00 (55°), sunset ~18:00
     const sunRad = ((h - 6) / 12) * Math.PI;
-    const rawElev = Math.sin(sunRad) * 55; // -55° .. +55°
-    const sunElev = rawElev;
+    const sunElev = Math.sin(sunRad) * 55; // -55° .. +55°
     const duskTrigger = sunElev < 4.0;
 
-    // Day blend: 1 when elev >= 18°, 0 when elev <= -4°
-    const dayFactor = Math.max(0, Math.min(1, (sunElev + 4) / 22));
-    // Sunset warmth peak near elev = 4°
-    const sunsetFactor = Math.max(0, 1 - Math.abs(sunElev - 4) / 14) * (sunElev > -8 ? 1 : 0);
+    // Day blend: 1 when elev >= 18°, 0 when elev <= -10°
+    const dayFactor = Math.max(0, Math.min(1, (sunElev + 10) / 28));
+    // Sunset / dusk warmth peak near elev = 0..8° (retuned so ground & 40-stud buildings stay readable!)
+    const sunsetFactor = Math.max(0, 1 - Math.abs(sunElev - 2) / 18) * (sunElev > -14 ? 1 : 0);
 
     const dayHor = new THREE.Color(...DAY_PRESET.skyHorizon);
     const dayTop = new THREE.Color(...DAY_PRESET.skyTop);
     const nightHor = new THREE.Color(...NIGHT_PRESET.skyHorizon);
     const nightTop = new THREE.Color(...NIGHT_PRESET.skyTop);
-    const duskHor = new THREE.Color(0.86, 0.56, 0.36);
+    const duskHor = new THREE.Color(0.92, 0.56, 0.34);
+    const duskTop = new THREE.Color(0.26, 0.30, 0.52);
 
-    const skyHorizon = lerpColor(nightHor, dayHor, dayFactor).lerp(duskHor, sunsetFactor * 0.65);
-    const skyTop = lerpColor(nightTop, dayTop, dayFactor);
+    const skyHorizon = lerpColor(nightHor, dayHor, dayFactor).lerp(duskHor, sunsetFactor * 0.72);
+    const skyTop = lerpColor(nightTop, dayTop, dayFactor).lerp(duskTop, sunsetFactor * 0.45);
 
-    const sunColor = new THREE.Color(...DAY_PRESET.sunColor).lerp(new THREE.Color(1.0, 0.66, 0.38), sunsetFactor * 0.7);
+    const sunColor = new THREE.Color(...DAY_PRESET.sunColor).lerp(new THREE.Color(1.0, 0.68, 0.40), sunsetFactor * 0.68);
     const moonColor = new THREE.Color(...NIGHT_PRESET.moonColor);
 
-    const isDayLight = sunElev >= 2.0;
-    const lightIntensity = isDayLight
-      ? THREE.MathUtils.lerp(0.6, DAY_PRESET.sunIntensity, dayFactor)
-      : NIGHT_PRESET.moonIntensity;
-    const lightColor = isDayLight ? sunColor : moonColor;
-    const lightElevDeg = isDayLight ? Math.max(6, sunElev) : NIGHT_PRESET.moonElevationDeg;
+    const isDayLight = sunElev >= 1.5;
     const azimuthRad = ((h - 6) / 12) * Math.PI * 0.8 - 0.6;
+    // Moon direction follows the sun angle inverted!
+    const lightIntensity = isDayLight
+      ? THREE.MathUtils.lerp(0.85, DAY_PRESET.sunIntensity, dayFactor)
+      : this.moonIntensity;
+    const lightColor = isDayLight ? sunColor : moonColor;
+    const lightElevDeg = isDayLight ? Math.max(7, sunElev) : Math.max(12, Math.abs(sunElev));
+    const lightAzimuthRad = isDayLight ? azimuthRad : azimuthRad + Math.PI;
+
+    const nightAmbCol = new THREE.Color(this.nightAmbientColor || '#1A2340');
+    const ambCol = lerpColor(nightAmbCol, skyHorizon, dayFactor);
+    const ambientIntensity = THREE.MathUtils.lerp(
+      NIGHT_PRESET.ambientIntensity,
+      DAY_PRESET.ambientIntensity,
+      dayFactor
+    ) + sunsetFactor * 0.22; // keep dusk ground readable well past the character
 
     return {
       sunElevDeg: sunElev,
@@ -153,12 +266,13 @@ export class LightingController {
       lightIntensity,
       lightColor,
       lightElevDeg,
-      azimuthRad,
+      azimuthRad: lightAzimuthRad,
       skyHorizon,
       skyTop,
-      ambientIntensity: THREE.MathUtils.lerp(NIGHT_PRESET.ambientIntensity, DAY_PRESET.ambientIntensity, dayFactor),
-      fogDensity: THREE.MathUtils.lerp(NIGHT_PRESET.fogDensity, DAY_PRESET.fogDensity, dayFactor),
-      exposure: THREE.MathUtils.lerp(NIGHT_PRESET.exposure, DAY_PRESET.exposure, dayFactor),
+      ambientIntensity: Math.min(2, ambientIntensity),
+      ambientColor: ambCol,
+      fogDensity: this.fogDensity,
+      exposureEV: this.exposureEV,
       practicalsOn: duskTrigger,
       windowEmissive: duskTrigger ? NIGHT_PRESET.windowEmissive : 0.0,
       neonEmissive: duskTrigger ? NIGHT_PRESET.neonEmissive : 0.0
@@ -168,6 +282,13 @@ export class LightingController {
   applyDay() {
     this.mode = 'day';
     this.hour = 13.0;
+    this.exposureEV = DAY_PRESET.exposureEV;
+    this.ambientIntensity = DAY_PRESET.ambientIntensity;
+    this.ambientColor = null;
+    this.fogDensity = DAY_PRESET.fogDensity;
+    this.fogStart = DAY_PRESET.fogStart;
+    this.fogEnd = DAY_PRESET.fogEnd;
+    this.fogColor = null;
     this.groupOverrides = { STREET: null, BUILDING: null, VEHICLE: null };
     this._applyPresetValues({
       sunElevDeg: DAY_PRESET.sunElevationDeg,
@@ -178,9 +299,10 @@ export class LightingController {
       azimuthRad: 0.68,
       skyHorizon: new THREE.Color(...DAY_PRESET.skyHorizon),
       skyTop: new THREE.Color(...DAY_PRESET.skyTop),
-      ambientIntensity: DAY_PRESET.ambientIntensity,
-      fogDensity: DAY_PRESET.fogDensity,
-      exposure: DAY_PRESET.exposure,
+      ambientIntensity: this.ambientIntensity,
+      ambientColor: null,
+      fogDensity: this.fogDensity,
+      exposureEV: this.exposureEV,
       practicalsOn: false,
       windowEmissive: 0.0,
       neonEmissive: 0.0
@@ -190,19 +312,31 @@ export class LightingController {
   applyNight() {
     this.mode = 'night';
     this.hour = 22.0;
+    this.exposureEV = NIGHT_PRESET.exposureEV;
+    this.ambientIntensity = NIGHT_PRESET.ambientIntensity;
+    this.nightAmbientColor = NIGHT_PRESET.ambientColor;
+    this.ambientColor = NIGHT_PRESET.ambientColor;
+    this.moonIntensity = NIGHT_PRESET.moonIntensity;
+    this.fogDensity = NIGHT_PRESET.fogDensity;
+    this.fogStart = NIGHT_PRESET.fogStart;
+    this.fogEnd = NIGHT_PRESET.fogEnd;
+    this.fogColor = null;
     this.groupOverrides = { STREET: null, BUILDING: null, VEHICLE: null };
+    // Sun inverted for moon direction: sun at -35° az 0.68 -> moon at +35° az 0.68 + PI
+    const sunAz = 0.68;
     this._applyPresetValues({
       sunElevDeg: -35,
       isDayLight: false,
-      lightIntensity: NIGHT_PRESET.moonIntensity,
+      lightIntensity: this.moonIntensity,
       lightColor: new THREE.Color(...NIGHT_PRESET.moonColor),
-      lightElevDeg: NIGHT_PRESET.moonElevationDeg,
-      azimuthRad: -0.9,
+      lightElevDeg: 35,
+      azimuthRad: sunAz + Math.PI,
       skyHorizon: new THREE.Color(...NIGHT_PRESET.skyHorizon),
       skyTop: new THREE.Color(...NIGHT_PRESET.skyTop),
-      ambientIntensity: NIGHT_PRESET.ambientIntensity,
-      fogDensity: NIGHT_PRESET.fogDensity,
-      exposure: NIGHT_PRESET.exposure,
+      ambientIntensity: this.ambientIntensity,
+      ambientColor: new THREE.Color(this.nightAmbientColor),
+      fogDensity: this.fogDensity,
+      exposureEV: this.exposureEV,
       practicalsOn: true,
       windowEmissive: NIGHT_PRESET.windowEmissive,
       neonEmissive: NIGHT_PRESET.neonEmissive
@@ -213,6 +347,7 @@ export class LightingController {
     this.mode = 'auto';
     this.hour = Math.max(0, Math.min(24, Number(hour) || 0));
     const st = this.computeAutoState(this.hour);
+    this.ambientIntensity = st.ambientIntensity;
     this._applyPresetValues(st);
     return st;
   }
@@ -222,20 +357,17 @@ export class LightingController {
     this._currentPracticalsDefaultOn = st.practicalsOn;
     this._currentWindowEmissive = st.windowEmissive;
     this._currentNeonEmissive = st.neonEmissive;
+    this._lastSkyHorizon = st.skyHorizon.clone();
 
-    // Update sky dome gradient & matching FogExp2
+    // Update sky dome gradient & matching linear Fog
     if (this.skyDome?.material?.uniforms) {
       this.skyDome.material.uniforms.uHorizon.value.copy(st.skyHorizon);
       this.skyDome.material.uniforms.uTop.value.copy(st.skyTop);
     }
     this.scene.background = st.skyHorizon.clone();
-    if (this.fogEnabled) {
-      this.scene.fog = new THREE.FogExp2(st.skyHorizon.getHex(), st.fogDensity);
-    } else {
-      this.scene.fog = null;
-    }
+    this._applyLinearFog(st.skyHorizon);
 
-    // Update directional sun/moon light position & colour
+    // Update directional sun/moon light position & colour (moon follows inverted sun angle)
     const dist = 95;
     const elevRad = THREE.MathUtils.degToRad(st.lightElevDeg);
     this.sunLight.position.set(
@@ -247,13 +379,20 @@ export class LightingController {
     this.sunLight.color.copy(st.lightColor);
     this.sunLight.castShadow = true;
 
-    // Ambient fill at 0.45 (day) / 0.25 (night) of sky colour
-    this.hemiLight.color.copy(st.skyHorizon);
-    this.hemiLight.groundColor.copy(st.skyHorizon).multiplyScalar(0.55);
+    // Ambient fill
+    const ambCol = st.ambientColor
+      ? (st.ambientColor.isColor ? st.ambientColor : new THREE.Color(st.ambientColor))
+      : st.skyHorizon;
+    this.hemiLight.color.copy(ambCol);
+    this.hemiLight.groundColor.copy(ambCol).multiplyScalar(0.95);
     this.hemiLight.intensity = st.ambientIntensity;
 
-    // Renderer exposure (ACESFilmic)
-    this.renderer.toneMappingExposure = st.exposure;
+    // Renderer tone mapping + EV exposure
+    if (st.exposureEV !== undefined) this.exposureEV = st.exposureEV;
+    this.applyToneMapping();
+    if (st.exposure !== undefined && st.exposureEV === undefined) {
+      this.renderer.toneMappingExposure = st.exposure;
+    }
 
     this.applyPracticalStates();
   }
@@ -435,7 +574,7 @@ export class LightingController {
         }
         if (p.poolLight) {
           p.poolLight.color.copy(col);
-          p.poolLight.intensity = intensity * 32.0; // crisp visible pavement pool directly under each lamp
+          p.poolLight.intensity = intensity * 32.0; // measured 90-140/255 pool in exported MP4
           p.poolLight.visible = intensity > 0.01;
         }
       } else {
@@ -521,12 +660,13 @@ export class LightingController {
       id: `lk_${Date.now()}_${this._lightKeyCounter++}`,
       time: Number(Math.max(0, time).toFixed(2)),
       exposure: Number(this.renderer.toneMappingExposure.toFixed(3)),
-      ambientIntensity: Number(this.hemiLight.intensity.toFixed(3)),
+      exposureEV: Number(this.exposureEV.toFixed(2)),
+      ambientIntensity: Number(this.ambientIntensity.toFixed(3)),
       sunIntensity: isNight ? 0 : Number(this.sunLight.intensity.toFixed(3)),
-      moonIntensity: isNight ? Number(this.sunLight.intensity.toFixed(3)) : 0,
+      moonIntensity: isNight ? Number(this.moonIntensity.toFixed(3)) : 0,
       skyHorizon: [Number(hor.r.toFixed(3)), Number(hor.g.toFixed(3)), Number(hor.b.toFixed(3))],
       skyTop: [Number(top.r.toFixed(3)), Number(top.g.toFixed(3)), Number(top.b.toFixed(3))],
-      fogDensity: this.scene.fog?.density !== undefined ? Number(this.scene.fog.density.toFixed(4)) : 0.01,
+      fogDensity: Number(this.fogDensity.toFixed(3)),
       hour: Number(this.hour.toFixed(2)),
       easing: easing || 'linear'
     };
@@ -578,13 +718,14 @@ export class LightingController {
             k = k0;
           } else {
             k = {
-              exposure: THREE.MathUtils.lerp(k0.exposure, k1.exposure, e),
+              exposure: THREE.MathUtils.lerp(k0.exposure ?? 1, k1.exposure ?? 1, e),
+              exposureEV: THREE.MathUtils.lerp(k0.exposureEV ?? 0, k1.exposureEV ?? 0, e),
               ambientIntensity: THREE.MathUtils.lerp(k0.ambientIntensity, k1.ambientIntensity, e),
               sunIntensity: THREE.MathUtils.lerp(k0.sunIntensity, k1.sunIntensity, e),
               moonIntensity: THREE.MathUtils.lerp(k0.moonIntensity, k1.moonIntensity, e),
               skyHorizon: [0, 1, 2].map((c) => THREE.MathUtils.lerp(k0.skyHorizon[c], k1.skyHorizon[c], e)),
               skyTop: [0, 1, 2].map((c) => THREE.MathUtils.lerp(k0.skyTop[c], k1.skyTop[c], e)),
-              fogDensity: THREE.MathUtils.lerp(k0.fogDensity, k1.fogDensity, e),
+              fogDensity: THREE.MathUtils.lerp(k0.fogDensity ?? 0.15, k1.fogDensity ?? 0.15, e),
               hour: THREE.MathUtils.lerp(k0.hour ?? 13, k1.hour ?? 13, e)
             };
           }
@@ -598,18 +739,23 @@ export class LightingController {
     const isDayLight = k.sunIntensity >= k.moonIntensity;
     const sunRad = (((k.hour ?? 13) - 6) / 12) * Math.PI;
     const elevDeg = Math.sin(sunRad) * 55;
+    const az = (((k.hour ?? 13) - 6) / 12) * Math.PI * 0.8 - 0.6;
+    const nightCol = new THREE.Color(this.nightAmbientColor || '#1A2340');
+    this.fogDensity = k.fogDensity ?? this.fogDensity;
+    this.ambientIntensity = k.ambientIntensity;
     this._applyPresetValues({
       sunElevDeg: isDayLight ? Math.max(6, elevDeg) : elevDeg,
       isDayLight,
-      lightIntensity: Math.max(k.sunIntensity, k.moonIntensity),
+      lightIntensity: isDayLight ? k.sunIntensity : k.moonIntensity,
       lightColor: isDayLight ? new THREE.Color(...DAY_PRESET.sunColor) : new THREE.Color(...NIGHT_PRESET.moonColor),
-      lightElevDeg: isDayLight ? Math.max(8, Math.abs(elevDeg)) : NIGHT_PRESET.moonElevationDeg,
-      azimuthRad: (((k.hour ?? 13) - 6) / 12) * Math.PI * 0.8 - 0.6,
+      lightElevDeg: isDayLight ? Math.max(8, Math.abs(elevDeg)) : Math.max(12, Math.abs(elevDeg)),
+      azimuthRad: isDayLight ? az : az + Math.PI,
       skyHorizon: skyHor,
       skyTop,
       ambientIntensity: k.ambientIntensity,
-      fogDensity: k.fogDensity,
-      exposure: k.exposure,
+      ambientColor: isDayLight ? skyHor : nightCol,
+      fogDensity: this.fogDensity,
+      exposureEV: k.exposureEV !== undefined ? k.exposureEV : this.exposureEV,
       practicalsOn: elevDeg < 4.0 || !isDayLight,
       windowEmissive: (elevDeg < 4.0 || !isDayLight) ? NIGHT_PRESET.windowEmissive : 0.0,
       neonEmissive: (elevDeg < 4.0 || !isDayLight) ? NIGHT_PRESET.neonEmissive : 0.0
@@ -623,10 +769,23 @@ export class LightingController {
     for (const [k, v] of this.lightOverrides.entries()) {
       overridesObj[k] = { ...v };
     }
+    const curFogColor = this.fogColor || `#${(this._lastSkyHorizon || new THREE.Color(...DAY_PRESET.skyHorizon)).getHexString()}`;
     return {
       mode: this.mode,
       hour: this.hour,
       fogEnabled: this.fogEnabled,
+      exposureEV: Number(this.exposureEV.toFixed(2)),
+      ambient: {
+        intensity: Number(this.ambientIntensity.toFixed(3)),
+        color: this.ambientColor || this.nightAmbientColor || '#1A2340'
+      },
+      moon: Number(this.moonIntensity.toFixed(3)),
+      fog: {
+        density: Number(this.fogDensity.toFixed(3)),
+        color: curFogColor,
+        start: Number(this.fogStart.toFixed(1)),
+        end: Number(this.fogEnd.toFixed(1))
+      },
       groupOverrides: { ...this.groupOverrides },
       lightOverrides: overridesObj,
       events: this.events.map((e) => ({ ...e })),
@@ -634,8 +793,11 @@ export class LightingController {
     };
   }
 
-  deserialize(data) {
+  deserialize(data, renderSettings = null) {
     if (!data) return;
+    if (renderSettings?.toneMapping && TONE_MAPPING_MAP[renderSettings.toneMapping] !== undefined) {
+      this.toneMapping = renderSettings.toneMapping;
+    }
     this.fogEnabled = data.fogEnabled !== undefined ? Boolean(data.fogEnabled) : true;
     this.groupOverrides = data.groupOverrides ? { ...data.groupOverrides } : { STREET: null, BUILDING: null, VEHICLE: null };
     this.lightOverrides = new Map();
@@ -652,5 +814,27 @@ export class LightingController {
     if (data.mode === 'night') this.applyNight();
     else if (data.mode === 'auto') this.applyHour(data.hour ?? 14);
     else this.applyDay();
+
+    // Restore explicit Item 17 overrides on top of preset defaults (keeps legacy v2/v3/early-v4 files working)
+    if (data.exposureEV !== undefined) this.setExposureEV(data.exposureEV);
+    if (data.ambient && typeof data.ambient === 'object') {
+      if (data.ambient.intensity !== undefined) this.setAmbient({ intensity: data.ambient.intensity });
+      if (data.ambient.color) {
+        if (this.mode === 'night' || this._currentSunElevDeg < 2) {
+          this.setAmbient({ color: data.ambient.color });
+        } else {
+          this.nightAmbientColor = data.ambient.color;
+        }
+      }
+    }
+    if (data.moon !== undefined) this.setMoonIntensity(data.moon);
+    if (data.fog && typeof data.fog === 'object') {
+      this.setFog({
+        density: data.fog.density,
+        color: data.fog.color,
+        start: data.fog.start,
+        end: data.fog.end
+      });
+    }
   }
 }

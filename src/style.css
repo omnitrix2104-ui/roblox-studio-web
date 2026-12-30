@@ -919,6 +919,9 @@ html, body, #app {
   border: 1px solid #333;
   border-radius: 3px;
 }
+.tl-keyframes-bar.limb-lane {
+  height: 14px;
+}
 
 .kf-diamond {
   position: absolute;
@@ -930,6 +933,11 @@ html, body, #app {
   cursor: pointer;
   border: 1px solid #fff;
   transition: transform 0.1s;
+}
+.tl-keyframes-bar.limb-lane .kf-diamond {
+  top: 1px;
+  width: 10px;
+  height: 10px;
 }
 .kf-diamond.easing-linear { background: #38bdf8; }
 .kf-diamond.easing-ease-in { background: #4ade80; }

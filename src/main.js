@@ -107,7 +107,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0.55, 0.72, 0.92);
-scene.fog = new THREE.FogExp2(new THREE.Color(0.55, 0.72, 0.92).getHex(), 0.010);
+scene.fog = new THREE.Fog(new THREE.Color(0.55, 0.72, 0.92).getHex(), 40, 160);
 
 const skyDome = createSkyGradientDome();
 scene.add(skyDome);
@@ -268,6 +268,7 @@ function updateConstantScreenBubbles(activeCam) {
 }
 let selectedObject = null;
 let selectedKeyIndex = -1;
+let selectedKeyOwner = null;
 let lastFocusArea = 'viewport'; // 'viewport' | 'timeline'
 let currentTool = 'select';
 let studSnap = 1;
@@ -333,14 +334,19 @@ transform.addEventListener('dragging-changed', (e) => {
 
 transform.addEventListener('objectChange', () => {
   if (selectedObject) {
-    if (selectedObject.userData?.limbName) {
-      let cur = selectedObject.parent;
-      while (cur) {
-        if (cur.userData?.isR6Rig) {
-          cur.userData.activeAnim = 'custom';
-          break;
+    if (selectedObject.userData?.isRobloxLimb) {
+      const rig = selectedObject.userData.parentRig;
+      if (rig?.userData?.isR6Rig) {
+        rig.userData.activeAnim = 'custom';
+      } else {
+        let cur = selectedObject.parent;
+        while (cur) {
+          if (cur.userData?.isR6Rig) {
+            cur.userData.activeAnim = 'custom';
+            break;
+          }
+          cur = cur.parent;
         }
-        cur = cur.parent;
       }
     }
     if (selectedObject.userData?.studSize) {
@@ -659,6 +665,9 @@ function captureSnapshot() {
     loop: document.getElementById('tl-loop-chk').checked,
     stepped15Fps,
     lighting: lightingCtrl.serialize(),
+    render: {
+      toneMapping: lightingCtrl.toneMapping
+    },
     poses: structuredClone(namedPoses),
     items: workspace.children.map((obj) => serializeObjectNode(obj)),
     timeline: animator.serialize(getRefForObject),
@@ -746,7 +755,10 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
   }
   lightingCtrl.scanPracticals();
   if (data.lighting) {
-    lightingCtrl.deserialize(data.lighting);
+    lightingCtrl.deserialize(data.lighting, data.render || null);
+    syncLightingReadout();
+  } else if (data.render?.toneMapping) {
+    lightingCtrl.setToneMapping(data.render.toneMapping);
     syncLightingReadout();
   } else if (data.sky) {
     applySkyPreset(data.sky);
@@ -786,6 +798,7 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
 
   if (playTime > animator.duration) playTime = animator.duration;
   selectedKeyIndex = -1;
+  selectedKeyOwner = null;
 
   renderExplorer();
   renderShotsList();
@@ -821,6 +834,7 @@ document.getElementById('btn-redo').onclick = performRedo;
 function selectObject(obj) {
   selectedObject = obj || null;
   selectedKeyIndex = -1;
+  selectedKeyOwner = null;
   if (selectedObject) {
     selectionBox.setFromObject(selectedObject);
     selectionBox.visible = true;
@@ -1143,30 +1157,59 @@ function renderProperties() {
   const rotWrap = document.createElement('div');
   rotWrap.className = 'prop-vec3';
   const rotInputs = {};
+  const clampDeg = (v) => Math.max(-360, Math.min(360, Number.isFinite(v) ? v : 0));
   ['x', 'y', 'z'].forEach((axis) => {
     const inp = document.createElement('input');
     inp.type = 'number';
+    inp.min = '-360';
+    inp.max = '360';
     inp.step = '15';
-    inp.value = THREE.MathUtils.radToDeg(obj.rotation[axis]).toFixed(0);
+    inp.value = String(Math.round(THREE.MathUtils.radToDeg(obj.rotation[axis])) || 0);
     rotInputs[axis] = inp;
     inp.onchange = () => {
       pushUndo();
+      const rx = clampDeg(parseFloat(rotInputs.x.value) || 0);
+      const ry = clampDeg(parseFloat(rotInputs.y.value) || 0);
+      const rz = clampDeg(parseFloat(rotInputs.z.value) || 0);
+      rotInputs.x.value = String(rx);
+      rotInputs.y.value = String(ry);
+      rotInputs.z.value = String(rz);
       const nextEuler = new THREE.Euler(
-        THREE.MathUtils.degToRad(parseFloat(rotInputs.x.value) || 0),
-        THREE.MathUtils.degToRad(parseFloat(rotInputs.y.value) || 0),
-        THREE.MathUtils.degToRad(parseFloat(rotInputs.z.value) || 0),
+        THREE.MathUtils.degToRad(rx),
+        THREE.MathUtils.degToRad(ry),
+        THREE.MathUtils.degToRad(rz),
         obj.rotation.order
       );
       rotateAboutPivot(obj, nextEuler);
-      if (obj.userData?.limbName) {
-        let cur = obj.parent;
-        while (cur) {
-          if (cur.userData?.isR6Rig) {
-            cur.userData.activeAnim = 'custom';
-            break;
-          }
-          cur = cur.parent;
+      const rigForLimb = obj.userData?.isRobloxLimb
+        ? (obj.userData.parentRig || (() => {
+            let cur = obj.parent;
+            while (cur) {
+              if (cur.userData?.isR6Rig) return cur;
+              cur = cur.parent;
+            }
+            return null;
+          })())
+        : null;
+      if (rigForLimb) {
+        rigForLimb.userData.activeAnim = 'custom';
+        // Write pose into the selected key (if belonging to this limb/rig) or auto-key at playhead
+        const keyOwner = selectedKeyOwner === rigForLimb ? rigForLimb : obj;
+        const ownerKeys = animator.getKeyframesFor(keyOwner);
+        const targetTime = (selectedKeyIndex >= 0 && selectedKeyOwner === keyOwner && ownerKeys[selectedKeyIndex])
+          ? ownerKeys[selectedKeyIndex].time
+          : playTime;
+        const res = animator.addKeyframe(keyOwner, targetTime, {
+          easing: tlEasingSelect?.value || 'linear',
+          visible: keyOwner.visible,
+          animState: keyOwner.userData?.isR6Rig ? 'custom' : null
+        });
+        if (res) {
+          selectedKeyOwner = keyOwner;
+          selectedKeyIndex = res.index;
         }
+        renderTimelineBar();
+        renderExplorer();
       }
       selectionBox.update();
       updatePivotMarker();
@@ -1687,18 +1730,20 @@ function syncEasingSelects(val) {
 }
 tlEasingSelect.onchange = () => {
   syncEasingSelects(tlEasingSelect.value);
-  if (selectedObject && selectedKeyIndex >= 0) {
+  const owner = selectedKeyOwner || selectedObject;
+  if (owner && selectedKeyIndex >= 0) {
     pushUndo();
-    animator.updateKeyframe(selectedObject, selectedKeyIndex, { easing: tlEasingSelect.value });
+    animator.updateKeyframe(owner, selectedKeyIndex, { easing: tlEasingSelect.value });
     renderTimelineBar();
     updatePlaybackFrame();
   }
 };
 ribbonEasingSelect.onchange = () => {
   syncEasingSelects(ribbonEasingSelect.value);
-  if (selectedObject && selectedKeyIndex >= 0) {
+  const owner = selectedKeyOwner || selectedObject;
+  if (owner && selectedKeyIndex >= 0) {
     pushUndo();
-    animator.updateKeyframe(selectedObject, selectedKeyIndex, { easing: ribbonEasingSelect.value });
+    animator.updateKeyframe(owner, selectedKeyIndex, { easing: ribbonEasingSelect.value });
     renderTimelineBar();
     updatePlaybackFrame();
   }
@@ -1784,30 +1829,45 @@ function renderTimelineBar() {
   const dur = animator.duration;
 
   if (!selectedObject) {
+    kfBar.classList.remove('limb-lane');
     tlInfo.textContent = 'Select a Part or R6 Rig limb to keyframe';
     selectedKeyIndex = -1;
+    selectedKeyOwner = null;
     kfInspector.classList.add('hidden');
     tlDelKeyBtn.disabled = true;
     return;
   }
 
-  const keys = animator.getKeyframesFor(selectedObject);
-  tlInfo.textContent = `Keyframing: ${selectedObject.name} (${keys.length} key${keys.length === 1 ? '' : 's'})`;
+  const isLimb = Boolean(selectedObject.userData?.isRobloxLimb && selectedObject.userData?.parentRig);
+  kfBar.classList.toggle('limb-lane', isLimb);
 
-  if (selectedKeyIndex >= keys.length) selectedKeyIndex = keys.length - 1;
+  const entries = animator.getResolvedKeyframeEntries(selectedObject);
+  tlInfo.textContent = `Keyframing: ${selectedObject.name} (${entries.length} key${entries.length === 1 ? '' : 's'})`;
 
-  keys.forEach((k, idx) => {
+  const selectedEntry = entries.find(
+    (e) => e.index === selectedKeyIndex && (selectedKeyOwner ? e.ownerObj === selectedKeyOwner : e.ownerObj === selectedObject)
+  ) || null;
+  if (!selectedEntry) {
+    selectedKeyIndex = -1;
+    selectedKeyOwner = null;
+  }
+
+  entries.forEach((entry) => {
+    const k = entry.key;
     const dot = document.createElement('div');
     const easing = k.easing || 'linear';
-    dot.className = `kf-diamond easing-${easing}${idx === selectedKeyIndex ? ' selected' : ''}`;
+    const isSel = selectedEntry === entry;
+    dot.className = `kf-diamond easing-${easing}${isSel ? ' selected' : ''}`;
     dot.style.left = `${Math.max(0, Math.min(100, (k.time / dur) * 100))}%`;
     const animInfo = k.animState ? ` · ${k.animState}` : '';
     const visInfo = k.visible === false ? ' · HIDDEN' : '';
-    dot.title = `Key @ ${k.time.toFixed(2)}s · ${easing}${animInfo}${visInfo}`;
+    const srcInfo = entry.source === 'rig' ? ` · rig:${entry.ownerObj.name}` : '';
+    dot.title = `Key @ ${k.time.toFixed(2)}s · ${easing}${animInfo}${visInfo}${srcInfo}`;
     dot.onclick = (e) => {
       e.stopPropagation();
       lastFocusArea = 'timeline';
-      selectedKeyIndex = idx;
+      selectedKeyIndex = entry.index;
+      selectedKeyOwner = entry.ownerObj;
       playTime = k.time;
       scrubber.value = String(playTime);
       syncEasingSelects(easing);
@@ -1818,17 +1878,17 @@ function renderTimelineBar() {
   });
 
   // Update Keyframe Inspector
-  if (selectedKeyIndex >= 0 && keys[selectedKeyIndex]) {
-    const k = keys[selectedKeyIndex];
+  if (selectedEntry) {
+    const k = selectedEntry.key;
     kfInspector.classList.remove('hidden');
     tlDelKeyBtn.disabled = false;
     kfInspLabel.textContent = `${selectedObject.name} Key @ ${k.time.toFixed(2)}s`;
     kfInspTime.value = String(k.time);
     kfInspEasing.value = k.easing || 'linear';
     kfInspVisible.checked = k.visible !== undefined ? k.visible : true;
-    if (selectedObject.userData?.isR6Rig) {
+    if (selectedEntry.ownerObj.userData?.isR6Rig) {
       kfInspAnimWrap.classList.remove('hidden');
-      kfInspAnim.value = k.animState || selectedObject.userData.activeAnim || 'idle';
+      kfInspAnim.value = k.animState || selectedEntry.ownerObj.userData.activeAnim || 'idle';
     } else {
       kfInspAnimWrap.classList.add('hidden');
     }
@@ -1839,41 +1899,47 @@ function renderTimelineBar() {
 }
 
 kfInspTime.onchange = () => {
-  if (!selectedObject || selectedKeyIndex < 0) return;
+  const owner = selectedKeyOwner || selectedObject;
+  if (!owner || selectedKeyIndex < 0) return;
   pushUndo();
-  const nextIdx = animator.updateKeyframe(selectedObject, selectedKeyIndex, { time: parseFloat(kfInspTime.value) || 0 });
+  const nextIdx = animator.updateKeyframe(owner, selectedKeyIndex, { time: parseFloat(kfInspTime.value) || 0 });
   if (nextIdx !== null) selectedKeyIndex = nextIdx;
   renderTimelineBar();
   updatePlaybackFrame();
 };
 kfInspEasing.onchange = () => {
-  if (!selectedObject || selectedKeyIndex < 0) return;
+  const owner = selectedKeyOwner || selectedObject;
+  if (!owner || selectedKeyIndex < 0) return;
   pushUndo();
-  animator.updateKeyframe(selectedObject, selectedKeyIndex, { easing: kfInspEasing.value });
+  animator.updateKeyframe(owner, selectedKeyIndex, { easing: kfInspEasing.value });
   syncEasingSelects(kfInspEasing.value);
   renderTimelineBar();
   updatePlaybackFrame();
 };
 kfInspVisible.onchange = () => {
-  if (!selectedObject || selectedKeyIndex < 0) return;
+  const owner = selectedKeyOwner || selectedObject;
+  if (!owner || selectedKeyIndex < 0) return;
   pushUndo();
-  animator.updateKeyframe(selectedObject, selectedKeyIndex, { visible: kfInspVisible.checked });
+  animator.updateKeyframe(owner, selectedKeyIndex, { visible: kfInspVisible.checked });
   renderTimelineBar();
   updatePlaybackFrame();
 };
 kfInspAnim.onchange = () => {
-  if (!selectedObject || selectedKeyIndex < 0) return;
+  const owner = selectedKeyOwner || selectedObject;
+  if (!owner || selectedKeyIndex < 0) return;
   pushUndo();
-  animator.updateKeyframe(selectedObject, selectedKeyIndex, { animState: kfInspAnim.value });
+  animator.updateKeyframe(owner, selectedKeyIndex, { animState: kfInspAnim.value });
   renderTimelineBar();
   updatePlaybackFrame();
 };
 
 const deleteSelectedKeyAction = () => {
-  if (!selectedObject || selectedKeyIndex < 0) return;
+  const owner = selectedKeyOwner || selectedObject;
+  if (!owner || selectedKeyIndex < 0) return;
   pushUndo();
-  animator.deleteKeyframe(selectedObject, selectedKeyIndex);
+  animator.deleteKeyframe(owner, selectedKeyIndex);
   selectedKeyIndex = -1;
+  selectedKeyOwner = null;
   renderTimelineBar();
   renderExplorer();
   updatePlaybackFrame();
@@ -1896,7 +1962,10 @@ const addKeyAction = () => {
     visible: selectedObject.visible,
     animState: selectedObject.userData?.isR6Rig ? 'custom' : null
   });
-  if (res) selectedKeyIndex = res.index;
+  if (res) {
+    selectedKeyIndex = res.index;
+    selectedKeyOwner = selectedObject;
+  }
   renderTimelineBar();
   renderExplorer();
   renderProperties();
@@ -1908,6 +1977,7 @@ document.getElementById('btn-clear-keyframes').onclick = () => {
   pushUndo();
   animator.clearFor(selectedObject);
   selectedKeyIndex = -1;
+  selectedKeyOwner = null;
   renderTimelineBar();
   renderExplorer();
 };
@@ -2835,6 +2905,27 @@ function syncLightingReadout() {
     const prac = elev < 4 || lightingCtrl.mode === 'night' ? 'Lights ON' : 'Lights OFF';
     readout.textContent = `${formatHourHHMM(lightingCtrl.hour)} · ${label} (${elev}°) · ${prac}`;
   }
+  const evInp = document.getElementById('light-exposure-ev');
+  if (evInp) evInp.value = String(Number(lightingCtrl.exposureEV.toFixed(2)));
+  const tmSel = document.getElementById('render-tone-mapping');
+  if (tmSel) tmSel.value = lightingCtrl.toneMapping;
+  const ambInp = document.getElementById('light-ambient-intensity');
+  if (ambInp) ambInp.value = String(Number(lightingCtrl.ambientIntensity.toFixed(2)));
+  const ambColInp = document.getElementById('light-ambient-color');
+  if (ambColInp) ambColInp.value = (lightingCtrl.nightAmbientColor || '#1A2340').toLowerCase();
+  const moonInp = document.getElementById('light-moon-intensity');
+  if (moonInp) moonInp.value = String(Number(lightingCtrl.moonIntensity.toFixed(2)));
+  const fogDInp = document.getElementById('light-fog-density');
+  if (fogDInp) fogDInp.value = String(Number(lightingCtrl.fogDensity.toFixed(2)));
+  const fogColInp = document.getElementById('light-fog-color');
+  if (fogColInp) {
+    const colHex = lightingCtrl.fogColor || `#${(lightingCtrl._lastSkyHorizon || new THREE.Color(0.55, 0.72, 0.92)).getHexString()}`;
+    fogColInp.value = colHex.toLowerCase();
+  }
+  const fogSInp = document.getElementById('light-fog-start');
+  if (fogSInp) fogSInp.value = String(Math.round(lightingCtrl.fogStart));
+  const fogEInp = document.getElementById('light-fog-end');
+  if (fogEInp) fogEInp.value = String(Math.round(lightingCtrl.fogEnd));
 }
 
 function renderLightsPanel() {
@@ -3109,10 +3200,32 @@ document.getElementById('btn-add-light-key')?.addEventListener('click', () => {
   renderLightsPanel();
 });
 
-// Sky & Atmosphere (keep sunset/neon working with skyDome + FogExp2)
+// Item 17: Exposure EV, Tone Mapping, Ambient, Moon & Linear Fog listeners
+const _bindLightCtrl = (id, fn) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('input', () => fn(el.value));
+  el.addEventListener('change', () => {
+    pushUndo();
+    fn(el.value);
+    syncLightingReadout();
+  });
+};
+_bindLightCtrl('light-exposure-ev', (v) => lightingCtrl.setExposureEV(parseFloat(v)));
+_bindLightCtrl('render-tone-mapping', (v) => lightingCtrl.setToneMapping(v));
+_bindLightCtrl('light-ambient-intensity', (v) => lightingCtrl.setAmbient({ intensity: parseFloat(v) }));
+_bindLightCtrl('light-ambient-color', (v) => lightingCtrl.setAmbient({ color: v }));
+_bindLightCtrl('light-moon-intensity', (v) => lightingCtrl.setMoonIntensity(parseFloat(v)));
+_bindLightCtrl('light-fog-density', (v) => lightingCtrl.setFog({ density: parseFloat(v) }));
+_bindLightCtrl('light-fog-color', (v) => lightingCtrl.setFog({ color: v }));
+_bindLightCtrl('light-fog-start', (v) => lightingCtrl.setFog({ start: parseFloat(v) }));
+_bindLightCtrl('light-fog-end', (v) => lightingCtrl.setFog({ end: parseFloat(v) }));
+syncLightingReadout();
+
+// Sky & Atmosphere (keep sunset/neon working with skyDome + linear THREE.Fog)
 const SKY_PRESETS = {
-  sunset: { hor: '#e08952', top: '#4a5588', hemi: '#fed7aa', sun: '#fb923c', intensity: 1.5, fog: 0.011, exp: 1.05 },
-  neon: { hor: '#16092a', top: '#070210', hemi: '#4c1d95', sun: '#c084fc', intensity: 0.85, fog: 0.014, exp: 1.25 }
+  sunset: { hor: '#e08952', top: '#3c4678', hemi: '#fed7aa', amb: 0.72, sun: '#fb923c', intensity: 1.5, fog: 0.14, expEV: 0.05 },
+  neon: { hor: '#16092a', top: '#070210', hemi: '#4c1d95', amb: 0.45, sun: '#c084fc', intensity: 0.85, fog: 0.16, expEV: 0.25 }
 };
 
 function applySkyPreset(skyKey) {
@@ -3138,11 +3251,13 @@ function applySkyPreset(skyKey) {
     skyDome.material.uniforms.uTop.value.set(s.top);
   }
   scene.background = new THREE.Color(s.hor);
-  scene.fog = new THREE.FogExp2(new THREE.Color(s.hor).getHex(), s.fog);
-  hemiLight.color.set(s.hemi);
+  lightingCtrl._lastSkyHorizon = new THREE.Color(s.hor);
+  lightingCtrl.setAmbient({ intensity: s.amb, color: s.hemi });
+  lightingCtrl.setFog({ density: s.fog, color: null });
   sunLight.color.set(s.sun);
   sunLight.intensity = s.intensity;
-  renderer.toneMappingExposure = s.exp;
+  lightingCtrl.setExposureEV(s.expEV);
+  syncLightingReadout();
 }
 
 document.querySelectorAll('[data-sky]').forEach((btn) => {

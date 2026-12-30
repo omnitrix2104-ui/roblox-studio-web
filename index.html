@@ -540,6 +540,44 @@
                 <button id="btn-rescan-lights" class="tl-btn mini">↻ Scan Fixtures</button>
               </div>
             </div>
+            <div class="tl-subbar" style="flex-wrap:wrap;gap:6px 10px;padding:4px 8px">
+              <label class="tl-inline-label" title="Exposure EV (-4 to +4)">
+                EV
+                <input type="number" id="light-exposure-ev" class="tl-num-input" min="-4" max="4" step="0.1" value="0" style="width:52px" />
+              </label>
+              <label class="tl-inline-label" title="Tone Mapping">
+                TM
+                <select id="render-tone-mapping" class="tl-select" style="width:78px">
+                  <option value="Auto">Auto</option>
+                  <option value="ACES" selected>ACES</option>
+                  <option value="AgX">AgX</option>
+                  <option value="Neutral">Neutral</option>
+                  <option value="None">None</option>
+                </select>
+              </label>
+              <label class="tl-inline-label" title="Ambient Intensity (0 to 2; 1 day, 0.35 night)">
+                Amb
+                <input type="number" id="light-ambient-intensity" class="tl-num-input" min="0" max="2" step="0.05" value="1" style="width:52px" />
+                <input type="color" id="light-ambient-color" value="#1A2340" title="Night Ambient Colour" style="width:22px;height:18px;padding:0;border:none;background:none;cursor:pointer" />
+              </label>
+              <label class="tl-inline-label" title="Moon Intensity (0 to 2, opposite sun angle)">
+                Moon
+                <input type="number" id="light-moon-intensity" class="tl-num-input" min="0" max="2" step="0.05" value="0.15" style="width:52px" />
+              </label>
+              <label class="tl-inline-label" title="Linear Fog Density (0=off, default 0.15)">
+                Fog
+                <input type="number" id="light-fog-density" class="tl-num-input" min="0" max="1" step="0.01" value="0.15" style="width:52px" />
+                <input type="color" id="light-fog-color" value="#8cb8eb" title="Fog Colour (defaults to sky at current hour)" style="width:22px;height:18px;padding:0;border:none;background:none;cursor:pointer" />
+              </label>
+              <label class="tl-inline-label" title="Linear Fog Start (10 to 200 studs)">
+                Start
+                <input type="number" id="light-fog-start" class="tl-num-input" min="10" max="200" step="5" value="40" style="width:52px" />
+              </label>
+              <label class="tl-inline-label" title="Linear Fog End (40 to 500 studs)">
+                End
+                <input type="number" id="light-fog-end" class="tl-num-input" min="40" max="500" step="5" value="160" style="width:54px" />
+              </label>
+            </div>
             <div id="lights-panel-body" class="dock-list lights-grid"></div>
           </div>
 
