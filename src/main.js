@@ -213,6 +213,33 @@ let aoSettings = {
   strength: 0.8,
   radius: 1.0
 };
+let envSettings = {
+  intensity: 1.0
+};
+const _pmremGen = new THREE.PMREMGenerator(renderer);
+_pmremGen.compileEquirectangularShader();
+let _envRT = null;
+const _envScene = new THREE.Scene();
+const _envSky = createSkyGradientDome();
+_envSky.scale.setScalar(0.1);
+_envScene.add(_envSky);
+function rebuildSkyEnvironment() {
+  if (!skyDome?.material?.uniforms) return;
+  _envSky.material.uniforms.uHorizon.value.copy(skyDome.material.uniforms.uHorizon.value);
+  _envSky.material.uniforms.uTop.value.copy(skyDome.material.uniforms.uTop.value);
+  const next = _pmremGen.fromScene(_envScene, 0.04, 0.1, 100);
+  if (_envRT) _envRT.dispose();
+  _envRT = next;
+  scene.environment = _envRT.texture;
+  scene.environmentIntensity = Math.max(0, Math.min(3, Number(envSettings.intensity ?? 1.0)));
+}
+const MATERIAL_DEFAULTS = {
+  Plastic: { roughness: 0.55, metalness: 0.0 },
+  SmoothPlastic: { roughness: 0.28, metalness: 0.0 },
+  Neon: { roughness: 0.25, metalness: 0.0 },
+  Metal: { roughness: 0.35, metalness: 0.85 },
+  Glass: { roughness: 0.1, metalness: 0.0 }
+};
 
 // Fast, deterministic Contact AO decals under grounded objects & rigs (0 extra scene passes).
 // A character at y=0 gets a soft 0.5–1.5 stud contact band; anything >= 2.5 studs up shows none.
@@ -649,6 +676,8 @@ function serializeObjectNode(obj) {
     pivot: Array.isArray(obj.userData?.pivot) ? [...obj.userData.pivot] : [0, 0, 0],
     brickColor: obj.userData?.brickColor || '#A3A2A5',
     materialType: obj.userData?.materialType || 'Plastic',
+    roughness: obj.userData?.roughness !== undefined ? Number(obj.userData.roughness) : undefined,
+    metalness: obj.userData?.metalness !== undefined ? Number(obj.userData.metalness) : undefined,
     transparency: obj.userData?.transparency ?? 0,
     visible: obj.visible,
     castShadow: obj.userData?.castShadow !== undefined ? Boolean(obj.userData.castShadow) : (obj.isMesh ? Boolean(obj.castShadow) : true),
@@ -779,6 +808,14 @@ function deserializeObjectNode(it) {
       position: it.position || [0, 0.5, 0],
       pivot: Array.isArray(it.pivot) ? it.pivot : [0, 0, 0]
     });
+    if (it.roughness !== undefined && it.roughness !== null) {
+      obj.userData.roughness = Math.max(0, Math.min(1, Number(it.roughness)));
+      if (obj.material) obj.material.roughness = obj.userData.roughness;
+    }
+    if (it.metalness !== undefined && it.metalness !== null) {
+      obj.userData.metalness = Math.max(0, Math.min(1, Number(it.metalness)));
+      if (obj.material) obj.material.metalness = obj.userData.metalness;
+    }
     if (it.isSpawnLocation || it.className === 'SpawnLocation') {
       const decalMat = new THREE.MeshStandardMaterial({
         map: createSpawnDecalTexture(),
@@ -854,7 +891,8 @@ function captureSnapshot() {
       resolution: renderResolution,
       shadows: { ...shadowSettings },
       bloom: { ...bloomSettings },
-      ao: { ...aoSettings }
+      ao: { ...aoSettings },
+      environment: { intensity: envSettings.intensity }
     },
     poses: structuredClone(namedPoses),
     items: workspace.children.map((obj) => serializeObjectNode(obj)),
@@ -979,6 +1017,10 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
     };
     syncAoUI();
   }
+  if (data.render?.environment && typeof data.render.environment === 'object') {
+    envSettings.intensity = Math.max(0, Math.min(3, Number(data.render.environment.intensity ?? 1.0)));
+    syncEnvUI();
+  }
   if (data.lighting) {
     lightingCtrl.deserialize(data.lighting, data.render || null);
     if (data.sky && SKY_PRESETS[data.sky]) {
@@ -996,6 +1038,7 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
   } else if (data.sky) {
     applySkyPreset(data.sky, { recordKey: false });
   }
+  rebuildSkyEnvironment();
   if (data.gridVisible !== undefined) gridHelper.visible = Boolean(data.gridVisible);
 
   if (data.camera) {
@@ -1840,9 +1883,45 @@ function renderProperties() {
     matSel.onchange = () => {
       pushUndo();
       obj.userData.materialType = matSel.value;
+      const md = MATERIAL_DEFAULTS[matSel.value] || { roughness: 0.55, metalness: 0 };
+      obj.userData.roughness = md.roughness;
+      obj.userData.metalness = md.metalness;
       applyMaterialUpdate(obj);
+      renderProperties(obj);
     };
     addRow('Material', matSel);
+
+    const md = MATERIAL_DEFAULTS[obj.userData.materialType || 'Plastic'] || { roughness: 0.55, metalness: 0 };
+    const roughVal = obj.userData.roughness !== undefined ? obj.userData.roughness : md.roughness;
+    const metalVal = obj.userData.metalness !== undefined ? obj.userData.metalness : md.metalness;
+
+    const roughInp = document.createElement('input');
+    roughInp.type = 'number';
+    roughInp.id = 'prop-roughness-input';
+    roughInp.className = 'prop-input';
+    roughInp.min = '0'; roughInp.max = '1'; roughInp.step = '0.01';
+    roughInp.value = String(roughVal);
+    roughInp.oninput = () => {
+      const v = Math.max(0, Math.min(1, parseFloat(roughInp.value) || 0));
+      obj.userData.roughness = v;
+      if (obj.material) obj.material.roughness = v;
+    };
+    roughInp.onchange = () => pushUndo();
+    addRow('Roughness', roughInp);
+
+    const metalInp = document.createElement('input');
+    metalInp.type = 'number';
+    metalInp.id = 'prop-metalness-input';
+    metalInp.className = 'prop-input';
+    metalInp.min = '0'; metalInp.max = '1'; metalInp.step = '0.01';
+    metalInp.value = String(metalVal);
+    metalInp.oninput = () => {
+      const v = Math.max(0, Math.min(1, parseFloat(metalInp.value) || 0));
+      obj.userData.metalness = v;
+      if (obj.material) obj.material.metalness = v;
+    };
+    metalInp.onchange = () => pushUndo();
+    addRow('Metalness', metalInp);
 
     const transInp = document.createElement('input');
     transInp.type = 'range';
@@ -1879,7 +1958,10 @@ function applyMaterialUpdate(obj) {
   const color = obj.userData.brickColor || '#A3A2A5';
   const matType = obj.userData.materialType || 'Plastic';
   const trans = obj.userData.transparency ?? 0;
-  obj.material = createRobloxMaterial(color, matType, trans, [Math.max(1, obj.scale.x), Math.max(1, obj.scale.z)]);
+  const mat = createRobloxMaterial(color, matType, trans, [Math.max(1, obj.scale.x), Math.max(1, obj.scale.z)]);
+  if (obj.userData.roughness !== undefined && mat.roughness !== undefined) mat.roughness = obj.userData.roughness;
+  if (obj.userData.metalness !== undefined && mat.metalness !== undefined) mat.metalness = obj.userData.metalness;
+  obj.material = mat;
 }
 
 // --- Spawn & Edit Helpers ---
@@ -3837,6 +3919,7 @@ function applySkyPreset(skyKey, { recordKey = false } = {}) {
   if (skyKey === 'day') {
     currentSky = 'day';
     lightingCtrl.applyDay();
+    rebuildSkyEnvironment();
     if (recordKey) lightingCtrl.addLightingKey(playTime);
     syncLightingReadout();
     renderLightsPanel();
@@ -3845,6 +3928,7 @@ function applySkyPreset(skyKey, { recordKey = false } = {}) {
   if (skyKey === 'night') {
     currentSky = 'night';
     lightingCtrl.applyNight();
+    rebuildSkyEnvironment();
     if (recordKey) lightingCtrl.addLightingKey(playTime);
     syncLightingReadout();
     renderLightsPanel();
@@ -3875,6 +3959,7 @@ function applySkyPreset(skyKey, { recordKey = false } = {}) {
   lightingCtrl._currentWindowEmissive = pOn ? 0.8 : 0.0;
   lightingCtrl._currentNeonEmissive = pOn ? 1.6 : 0.0;
   lightingCtrl.applyPracticalStates(playTime);
+  rebuildSkyEnvironment();
   if (recordKey) lightingCtrl.addLightingKey(playTime);
   syncLightingReadout();
   renderLightsPanel();
@@ -4421,6 +4506,26 @@ const _bindAoNum = (id, key, min, max) => {
 };
 _bindAoNum('ao-strength-input', 'strength', 0, 2);
 _bindAoNum('ao-radius-input', 'radius', 0, 4);
+
+function syncEnvUI() {
+  const el = document.getElementById('env-intensity-input');
+  if (el) el.value = String(envSettings.intensity);
+  scene.environmentIntensity = Math.max(0, Math.min(3, Number(envSettings.intensity ?? 1.0)));
+}
+syncEnvUI();
+const _envInp = document.getElementById('env-intensity-input');
+if (_envInp) {
+  _envInp.addEventListener('input', () => {
+    envSettings.intensity = Math.max(0, Math.min(3, parseFloat(_envInp.value) || 0));
+    scene.environmentIntensity = envSettings.intensity;
+  });
+  _envInp.addEventListener('change', () => {
+    pushUndo();
+    envSettings.intensity = Math.max(0, Math.min(3, parseFloat(_envInp.value) || 0));
+    scene.environmentIntensity = envSettings.intensity;
+  });
+}
+rebuildSkyEnvironment();
 
 const renderResSel = document.getElementById('render-resolution-select');
 if (renderResSel) {
