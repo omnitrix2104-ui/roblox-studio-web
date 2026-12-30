@@ -185,6 +185,7 @@ export class ShortsVideoRecorder {
     onStop = null,
     beforeRender = null,
     afterRender = null,
+    renderFrame = null,
     cameraSource = null,
     autoDownload = true
   }) {
@@ -307,8 +308,12 @@ export class ShortsVideoRecorder {
           if (res && res.captionWord) captionWord = res.captionWord;
         }
 
-        // 2. Render scene natively at 1080x1920
-        this.renderer.render(this.scene, recordCamera);
+        // 2. Render scene natively at 1080x1920 (through shared post composer when enabled)
+        if (renderFrame) {
+          renderFrame(recordCamera, RECORD_WIDTH, RECORD_HEIGHT);
+        } else {
+          this.renderer.render(this.scene, recordCamera);
+        }
 
         // 3. Copy 1:1 to offscreen composite canvas
         this.ctx.drawImage(this.renderer.domElement, 0, 0, RECORD_WIDTH, RECORD_HEIGHT);

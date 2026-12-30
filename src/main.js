@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { BRICK_COLORS, createStudTexture, createTextBubbleTexture, createSpawnDecalTexture, createSignTexture } from './textures.js';
 import { createRobloxPart, createRobloxMaterial, createTextBubble } from './parts.js';
 import {
@@ -198,6 +202,55 @@ let shadowSettings = {
   bias: -0.0005,
   normalBias: 0.02
 };
+let bloomSettings = {
+  enabled: true,
+  threshold: 1.0,
+  strength: 0.6,
+  radius: 0.4
+};
+let postComposer = null;
+let postRenderPass = null;
+let postBloomPass = null;
+let postOutputPass = null;
+let postW = 0;
+let postH = 0;
+
+function ensurePostComposer(cam, w, h) {
+  const tw = Math.max(2, Math.round(w));
+  const th = Math.max(2, Math.round(h));
+  if (!postComposer) {
+    const rt = new THREE.WebGLRenderTarget(tw, th, { type: THREE.HalfFloatType });
+    postComposer = new EffectComposer(renderer, rt);
+    postRenderPass = new RenderPass(scene, cam);
+    postBloomPass = new UnrealBloomPass(new THREE.Vector2(tw, th), bloomSettings.strength, bloomSettings.radius, bloomSettings.threshold);
+    postOutputPass = new OutputPass();
+    postComposer.addPass(postRenderPass);
+    postComposer.addPass(postBloomPass);
+    postComposer.addPass(postOutputPass);
+    postW = tw;
+    postH = th;
+  } else if (postW !== tw || postH !== th) {
+    postComposer.setPixelRatio(1);
+    postComposer.setSize(tw, th);
+    postBloomPass.resolution.set(tw, th);
+    postW = tw;
+    postH = th;
+  }
+  postRenderPass.camera = cam;
+  postBloomPass.enabled = Boolean(bloomSettings.enabled);
+  postBloomPass.threshold = bloomSettings.threshold;
+  postBloomPass.strength = bloomSettings.strength;
+  postBloomPass.radius = bloomSettings.radius;
+}
+
+function renderWithPost(cam, w, h) {
+  if (!bloomSettings.enabled) {
+    renderer.render(scene, cam);
+    return;
+  }
+  ensurePostComposer(cam, w || renderer.domElement.width || 1080, h || renderer.domElement.height || 1920);
+  postComposer.render();
+}
 let namedPoses = structuredClone(DEFAULT_NAMED_POSES);
 const shotThumbs = new Map(); // shot.id -> dataURL (9:16 PNG)
 
@@ -703,7 +756,8 @@ function captureSnapshot() {
     render: {
       toneMapping: lightingCtrl.toneMapping,
       resolution: renderResolution,
-      shadows: { ...shadowSettings }
+      shadows: { ...shadowSettings },
+      bloom: { ...bloomSettings }
     },
     poses: structuredClone(namedPoses),
     items: workspace.children.map((obj) => serializeObjectNode(obj)),
@@ -808,6 +862,16 @@ async function applySnapshot(data, { decodeAudio = false } = {}) {
       normalBias: Math.max(0, Math.min(0.2, Number(rs.normalBias ?? 0.02)))
     };
     applyShadowSettings();
+  }
+  if (data.render?.bloom && typeof data.render.bloom === 'object') {
+    const rb = data.render.bloom;
+    bloomSettings = {
+      enabled: rb.enabled !== undefined ? Boolean(rb.enabled) : true,
+      threshold: Math.max(0, Math.min(4, Number(rb.threshold ?? 1.0))),
+      strength: Math.max(0, Math.min(3, Number(rb.strength ?? 0.6))),
+      radius: Math.max(0, Math.min(1, Number(rb.radius ?? 0.4)))
+    };
+    syncBloomUI();
   }
   if (data.lighting) {
     lightingCtrl.deserialize(data.lighting, data.render || null);
@@ -3854,6 +3918,7 @@ btnRecord.onclick = async () => {
       duration,
       audioBuffer: offlineAudioBuffer,
       cameraSource: camera,
+      renderFrame: renderWithPost,
       beforeRender: () => {
         selectionBox.visible = false;
         transform.getHelper().visible = false;
@@ -4169,6 +4234,34 @@ _bindShadowCtrl('shadow-softness-input', (v) => { shadowSettings.softness = Math
 _bindShadowCtrl('shadow-bias-input', (v) => { shadowSettings.bias = Math.max(-0.01, Math.min(0.01, parseFloat(v) || 0)); });
 _bindShadowCtrl('shadow-normal-bias-input', (v) => { shadowSettings.normalBias = Math.max(0, Math.min(0.2, parseFloat(v) || 0)); });
 
+function syncBloomUI() {
+  const en = document.getElementById('bloom-enabled-chk');
+  const th = document.getElementById('bloom-threshold-input');
+  const st = document.getElementById('bloom-strength-input');
+  const rd = document.getElementById('bloom-radius-input');
+  if (en) en.checked = Boolean(bloomSettings.enabled);
+  if (th) th.value = String(bloomSettings.threshold);
+  if (st) st.value = String(bloomSettings.strength);
+  if (rd) rd.value = String(bloomSettings.radius);
+}
+syncBloomUI();
+const _bloomChk = document.getElementById('bloom-enabled-chk');
+if (_bloomChk) _bloomChk.onchange = () => { pushUndo(); bloomSettings.enabled = _bloomChk.checked; };
+const _bindBloomNum = (id, key, min, max) => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('input', () => {
+    bloomSettings[key] = Math.max(min, Math.min(max, parseFloat(el.value) || 0));
+  });
+  el.addEventListener('change', () => {
+    pushUndo();
+    bloomSettings[key] = Math.max(min, Math.min(max, parseFloat(el.value) || 0));
+  });
+};
+_bindBloomNum('bloom-threshold-input', 'threshold', 0, 4);
+_bindBloomNum('bloom-strength-input', 'strength', 0, 3);
+_bindBloomNum('bloom-radius-input', 'radius', 0, 1);
+
 const renderResSel = document.getElementById('render-resolution-select');
 if (renderResSel) {
   renderResSel.value = renderResolution;
@@ -4266,7 +4359,7 @@ function animate(now) {
 
     updateConstantScreenBubbles(camera);
     updatePivotMarker();
-    renderer.render(scene, camera);
+    renderWithPost(camera, renderer.domElement.width, renderer.domElement.height);
   }
 }
 requestAnimationFrame(animate);
