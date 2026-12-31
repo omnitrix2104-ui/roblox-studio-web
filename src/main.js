@@ -205,9 +205,9 @@ let shadowSettings = {
 };
 let bloomSettings = {
   enabled: true,
-  threshold: 1.0,
-  strength: 0.6,
-  radius: 0.4
+  threshold: 1.25,
+  strength: 0.22,
+  radius: 0.32
 };
 let aoSettings = {
   enabled: true,
@@ -225,11 +225,45 @@ const _envScene = new THREE.Scene();
 const _envSky = createSkyGradientDome();
 _envSky.scale.setScalar(0.1);
 _envScene.add(_envSky);
+// High-contrast sun disc & ground bounce inside the PMREM env scene so Metal/Mirror clearly reflect the sky
+const _envSunDisc = new THREE.Mesh(
+  new THREE.SphereGeometry(5.5, 16, 12),
+  new THREE.MeshBasicMaterial({ color: 0xffffff })
+);
+_envScene.add(_envSunDisc);
+const _envGround = new THREE.Mesh(
+  new THREE.CircleGeometry(44, 32),
+  new THREE.MeshBasicMaterial({ color: 0x3b4238 })
+);
+_envGround.rotation.x = -Math.PI / 2;
+_envGround.position.y = -2.0;
+_envScene.add(_envGround);
+const _envHorizonBand = new THREE.Mesh(
+  new THREE.CylinderGeometry(42, 42, 5.5, 32, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0xe6f0ff, side: THREE.BackSide })
+);
+_envHorizonBand.position.y = 0.8;
+_envScene.add(_envHorizonBand);
+
 function rebuildSkyEnvironment() {
   if (!skyDome?.material?.uniforms) return;
-  _envSky.material.uniforms.uHorizon.value.copy(skyDome.material.uniforms.uHorizon.value);
-  _envSky.material.uniforms.uTop.value.copy(skyDome.material.uniforms.uTop.value);
-  const next = _pmremGen.fromScene(_envScene, 0.04, 0.1, 100);
+  const hor = skyDome.material.uniforms.uHorizon.value;
+  const top = skyDome.material.uniforms.uTop.value;
+  _envSky.material.uniforms.uHorizon.value.copy(hor);
+  _envSky.material.uniforms.uTop.value.copy(top);
+  if (skyDome.material.map) {
+    _envSky.material.uniforms.uUseMap && (_envSky.material.uniforms.uUseMap.value = 0);
+  }
+  // Place bright sun disc in the same direction as sunLight
+  const sunDir = sunLight.position.clone().normalize();
+  _envSunDisc.position.copy(sunDir.multiplyScalar(38));
+  _envSunDisc.material.color.copy(sunLight.color).multiplyScalar(Math.max(1.2, Math.min(4.0, sunLight.intensity * 1.8)));
+  _envSunDisc.visible = sunLight.visible && sunLight.intensity > 0.05;
+  // Bright horizon strip & darker ground give strong Fresnel contrast on metal/mirror
+  _envHorizonBand.material.color.copy(hor).lerp(new THREE.Color(1, 1, 1), 0.32);
+  _envGround.material.color.copy(hor).multiplyScalar(0.28);
+
+  const next = _pmremGen.fromScene(_envScene, 0.02, 0.1, 100);
   if (_envRT) _envRT.dispose();
   _envRT = next;
   scene.environment = _envRT.texture;
@@ -237,7 +271,7 @@ function rebuildSkyEnvironment() {
 }
 
 // Fast, deterministic Contact AO decals under grounded objects & rigs (0 extra scene passes).
-// A character at y=0 gets a soft 0.5–1.5 stud contact band; anything >= 2.5 studs up shows none.
+// For R6 rigs we place crisp foot ovals plus a soft body pool right on top of the actual floor surface.
 const contactAOGroup = new THREE.Group();
 contactAOGroup.name = '__ContactAOGroup';
 contactAOGroup.userData = { isHelper: true };
@@ -246,16 +280,17 @@ const _aoPool = [];
 const _aoBox = new THREE.Box3();
 const _aoSize = new THREE.Vector3();
 const _aoCenter = new THREE.Vector3();
+const _aoFootPos = new THREE.Vector3();
 let _aoTex = null;
 function getContactAOTexture() {
   if (_aoTex) return _aoTex;
   const c = document.createElement('canvas');
   c.width = 128; c.height = 128;
   const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
-  g.addColorStop(0.0, 'rgba(0,0,0,0.92)');
-  g.addColorStop(0.42, 'rgba(0,0,0,0.58)');
-  g.addColorStop(0.75, 'rgba(0,0,0,0.18)');
+  const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  g.addColorStop(0.0, 'rgba(0,0,0,0.96)');
+  g.addColorStop(0.38, 'rgba(0,0,0,0.72)');
+  g.addColorStop(0.72, 'rgba(0,0,0,0.28)');
   g.addColorStop(1.0, 'rgba(0,0,0,0.0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
@@ -264,6 +299,59 @@ function getContactAOTexture() {
 }
 const _aoPlaneGeo = new THREE.PlaneGeometry(1, 1);
 _aoPlaneGeo.rotateX(-Math.PI / 2);
+
+function ensureAOQuad(used) {
+  let quad = _aoPool[used];
+  if (!quad) {
+    const mat = new THREE.MeshBasicMaterial({
+      map: getContactAOTexture(),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      depthTest: true,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4
+    });
+    quad = new THREE.Mesh(_aoPlaneGeo, mat);
+    quad.renderOrder = 5;
+    contactAOGroup.add(quad);
+    _aoPool.push(quad);
+  }
+  quad.visible = true;
+  return quad;
+}
+
+const _aoRaycaster = new THREE.Raycaster();
+const _aoRayOrigin = new THREE.Vector3();
+const _aoRayDown = new THREE.Vector3(0, -1, 0);
+const _aoFloorMeshes = [];
+
+function getSurfaceTopY(x, z, startY, excludeObj) {
+  _aoFloorMeshes.length = 0;
+  if (typeof baseplate !== 'undefined' && baseplate?.isMesh) _aoFloorMeshes.push(baseplate);
+  const stack = [...workspace.children];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || !cur.visible || cur === excludeObj || cur === contactAOGroup) continue;
+    if (cur.userData?.isTextBubble || cur.userData?.isSkyDome || cur.userData?.isHelper || cur.isSprite) continue;
+    if (cur.isMesh) {
+      _aoFloorMeshes.push(cur);
+    } else if (cur.children && cur.children.length > 0) {
+      for (let k = 0; k < cur.children.length; k++) stack.push(cur.children[k]);
+    }
+  }
+  _aoRayOrigin.set(x, startY, z);
+  _aoRaycaster.set(_aoRayOrigin, _aoRayDown);
+  _aoRaycaster.far = Math.max(2.0, startY + 1.0);
+  const hits = _aoRaycaster.intersectObjects(_aoFloorMeshes, false);
+  if (hits.length > 0) {
+    return hits[0].point.y;
+  }
+  return 0;
+}
 
 function updateContactAO() {
   const active = Boolean(aoSettings.enabled && aoSettings.strength > 0.001 && aoSettings.radius > 0.001);
@@ -274,7 +362,7 @@ function updateContactAO() {
   contactAOGroup.visible = true;
   let used = 0;
   const maxHeight = 2.5;
-  const spread = Math.max(0.1, aoSettings.radius) * 1.6;
+  const spread = Math.max(0.15, aoSettings.radius) * 1.4;
   const strength = Math.max(0, Math.min(2, aoSettings.strength));
 
   const list = workspace.children;
@@ -291,33 +379,37 @@ function updateContactAO() {
     _aoBox.getCenter(_aoCenter);
     // Skip very large flat ground slabs
     if (_aoSize.x > 60 || _aoSize.z > 60) continue;
-    const heightAboveGround = Math.max(0, _aoBox.min.y);
+
+    const isRig = Boolean(obj.userData?.isR6Rig && obj.userData.limbs);
+    // Find exact top surface of the floor directly underneath (Baseplate y=0, Road y=0.15, Sidewalk y=0.30, SpawnLocation y=1.0)
+    const probeY = Math.max(2.0, _aoBox.min.y + 1.2);
+    const groundY = getSurfaceTopY(_aoCenter.x, _aoCenter.z, probeY, obj);
+    const heightAboveGround = Math.max(0, _aoBox.min.y - groundY);
     if (heightAboveGround >= maxHeight) continue;
 
     const fade = 1 - heightAboveGround / maxHeight;
-    const opacity = Math.min(0.92, 0.52 * strength * fade * fade);
-    if (opacity < 0.01) continue;
+    const baseOpacity = Math.min(0.95, 0.78 * strength * fade * fade);
+    if (baseOpacity < 0.01) continue;
 
-    let quad = _aoPool[used];
-    if (!quad) {
-      const mat = new THREE.MeshBasicMaterial({
-        map: getContactAOTexture(),
-        transparent: true,
-        opacity: 0.5,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2
+    if (isRig) {
+      // Dedicated dual-foot contact darkening directly under each foot
+      ['LeftLeg', 'RightLeg'].forEach((legName) => {
+        const leg = obj.userData.limbs[legName];
+        if (!leg) return;
+        leg.getWorldPosition(_aoFootPos);
+        const footFloorY = getSurfaceTopY(_aoFootPos.x, _aoFootPos.z, probeY, obj);
+        const q = ensureAOQuad(used);
+        q.position.set(_aoFootPos.x, footFloorY + 0.025 + (used % 4) * 0.002, _aoFootPos.z);
+        q.scale.set(1.3 + spread * 0.7, 1, 1.3 + spread * 0.7);
+        q.material.opacity = baseOpacity;
+        used++;
       });
-      quad = new THREE.Mesh(_aoPlaneGeo, mat);
-      quad.renderOrder = 1;
-      contactAOGroup.add(quad);
-      _aoPool.push(quad);
     }
-    quad.visible = true;
-    quad.position.set(_aoCenter.x, 0.02 + (used % 4) * 0.001, _aoCenter.z);
-    quad.scale.set(Math.max(1.0, _aoSize.x) + spread, 1, Math.max(1.0, _aoSize.z) + spread);
-    quad.material.opacity = opacity;
+
+    const quad = ensureAOQuad(used);
+    quad.position.set(_aoCenter.x, groundY + 0.018 + (used % 4) * 0.002, _aoCenter.z);
+    quad.scale.set(Math.max(1.1, _aoSize.x) + spread, 1, Math.max(1.1, _aoSize.z) + spread);
+    quad.material.opacity = isRig ? baseOpacity * 0.75 : baseOpacity;
     used++;
   }
   for (let i = used; i < _aoPool.length; i++) {
@@ -1140,6 +1232,33 @@ function performRedo() {
 document.getElementById('btn-undo').onclick = performUndo;
 document.getElementById('btn-redo').onclick = performRedo;
 
+function getSelectedRigForLimbCount() {
+  if (!selectedObject) return null;
+  if (selectedObject.userData?.isR6Rig) return selectedObject;
+  if (selectedObject.userData?.isRobloxLimb && selectedObject.userData.parentRig) {
+    return selectedObject.userData.parentRig;
+  }
+  return null;
+}
+
+function updateAnimatorLimbCounter() {
+  const el = document.getElementById('animator-limb-counter');
+  if (!el) return;
+  const rig = getSelectedRigForLimbCount();
+  if (!rig) {
+    el.textContent = 'Limbs: —';
+    el.style.color = '';
+    el.style.borderColor = '';
+    return;
+  }
+  const expected = ['Head', 'Torso', 'LeftArm', 'RightArm', 'LeftLeg', 'RightLeg'];
+  const limbs = rig.userData?.limbs || {};
+  const count = expected.filter((k) => Boolean(limbs[k])).length;
+  el.textContent = `Limbs: ${count}/6`;
+  el.style.color = count === 6 ? '#86efac' : '#f87171';
+  el.style.borderColor = count === 6 ? 'rgba(134,239,172,0.45)' : 'rgba(248,113,113,0.65)';
+}
+
 // --- Selection & Tools ---
 function selectObject(obj) {
   selectedObject = obj || null;
@@ -1161,6 +1280,7 @@ function selectObject(obj) {
   renderProperties();
   renderTimelineBar();
   updatePivotMarker();
+  updateAnimatorLimbCounter();
 }
 
 function setTool(tool) {
@@ -1323,7 +1443,7 @@ function renderProperties() {
     body.appendChild(row);
   };
 
-  // Name
+  // Name (separated visually from numeric transform fields)
   const nameInput = document.createElement('input');
   nameInput.className = 'prop-input';
   nameInput.value = obj.name;
@@ -1334,6 +1454,7 @@ function renderProperties() {
     renderTimelineBar();
   };
   addRow('Name', nameInput);
+  body.lastElementChild?.classList.add('prop-name-row');
 
   // Visible toggle (also keyframable!)
   const visWrap = document.createElement('label');
@@ -1486,6 +1607,21 @@ function renderProperties() {
     });
   };
 
+  const makeAxisCell = (axis, inp) => {
+    const cell = document.createElement('div');
+    cell.className = 'prop-axis-cell';
+    const tag = document.createElement('span');
+    tag.className = `prop-axis-tag ${axis}`;
+    tag.textContent = axis.toUpperCase();
+    cell.append(tag, inp);
+    return cell;
+  };
+
+  const tfHdr = document.createElement('div');
+  tfHdr.className = 'prop-group-header';
+  tfHdr.textContent = 'Transform (X · Y · Z)';
+  body.appendChild(tfHdr);
+
   // Position (Studs)
   const posWrap = document.createElement('div');
   posWrap.className = 'prop-vec3';
@@ -1494,13 +1630,14 @@ function renderProperties() {
     inp.type = 'number';
     inp.step = '0.5';
     inp.value = obj.position[axis].toFixed(2);
+    inp.title = `Position ${axis.toUpperCase()} (Studs)`;
     bindDebouncedField(inp, () => {
       obj.position[axis] = parseFloat(inp.value) || 0;
       selectionBox.update();
     });
-    posWrap.appendChild(inp);
+    posWrap.appendChild(makeAxisCell(axis, inp));
   });
-  addRow('Position (Studs)', posWrap);
+  addRow('Position', posWrap);
 
   // Size (Studs)
   const sizeWrap = document.createElement('div');
@@ -1511,13 +1648,14 @@ function renderProperties() {
     inp.step = '0.5';
     inp.min = '0.1';
     inp.value = obj.scale[axis].toFixed(2);
+    inp.title = `Size ${axis.toUpperCase()} (Studs)`;
     bindDebouncedField(inp, () => {
       obj.scale[axis] = Math.max(0.1, parseFloat(inp.value) || 1);
       selectionBox.update();
     });
-    sizeWrap.appendChild(inp);
+    sizeWrap.appendChild(makeAxisCell(axis, inp));
   });
-  addRow('Size (Studs)', sizeWrap);
+  addRow('Size', sizeWrap);
 
   // Orientation (Degrees) — rotates about local hinge pivot when pivot != [0,0,0]
   const rotWrap = document.createElement('div');
@@ -1581,9 +1719,10 @@ function renderProperties() {
     inp.max = '360';
     inp.step = '15';
     inp.value = String(Math.round(THREE.MathUtils.radToDeg(obj.rotation[axis])) || 0);
+    inp.title = `Orientation ${axis.toUpperCase()} (Degrees)`;
     rotInputs[axis] = inp;
     bindDebouncedField(inp, applyOrientation);
-    rotWrap.appendChild(inp);
+    rotWrap.appendChild(makeAxisCell(axis, inp));
   });
   addRow('Orientation', rotWrap);
 
@@ -1593,21 +1732,22 @@ function renderProperties() {
     const pv = target.userData.pivot;
     const pvWrap = document.createElement('div');
     pvWrap.className = 'prop-vec3';
-    [0, 1, 2].forEach((idx) => {
+    ['x', 'y', 'z'].forEach((axis, idx) => {
       const inp = document.createElement('input');
       inp.type = 'number';
       inp.min = '-50';
       inp.max = '50';
       inp.step = '0.05';
       inp.value = Number(pv[idx] || 0).toFixed(2);
+      inp.title = `Pivot ${axis.toUpperCase()} (Local Studs)`;
       bindDebouncedField(inp, () => {
         const v = Math.max(-50, Math.min(50, parseFloat(inp.value) || 0));
         target.userData.pivot[idx] = v;
         updatePivotMarker();
       });
-      pvWrap.appendChild(inp);
+      pvWrap.appendChild(makeAxisCell(axis, inp));
     });
-    addRow(labelSuffix ? `Pivot (Studs) · ${labelSuffix}` : 'Pivot (Studs)', pvWrap);
+    addRow(labelSuffix ? `Pivot · ${labelSuffix}` : 'Pivot', pvWrap);
 
     const snapWrap = document.createElement('div');
     snapWrap.style.display = 'flex';
@@ -1998,7 +2138,9 @@ function renderProperties() {
       cell.append(inp, span);
       limbColorsWrap.appendChild(cell);
     });
-    addRow('Limb Colours', limbColorsWrap);
+    const _expectedLimbs = ['Head', 'Torso', 'LeftArm', 'RightArm', 'LeftLeg', 'RightLeg'];
+    const _drivenLimbCount = _expectedLimbs.filter((k) => Boolean(obj.userData.limbs?.[k])).length;
+    addRow(`Limb Colours (${_drivenLimbCount}/6)`, limbColorsWrap);
 
     const addClothingSlot = (label, templateFn, filename, applyFn) => {
       const wrap = document.createElement('div');
@@ -2672,16 +2814,56 @@ function scaleAllTimelineItems(oldDur, newDur) {
 }
 
 let _pendingDurationChange = null;
+let _overrideExportDuration = null;
 const scaleModal = document.getElementById('scale-keys-modal');
 const scaleMsg = document.getElementById('scale-keys-msg');
+const scalePreview = document.getElementById('scale-keys-preview');
 const btnScaleConfirm = document.getElementById('btn-scale-keys-confirm');
 const btnScaleCancel = document.getElementById('btn-scale-keys-cancel');
+const btnScaleRangeExport = document.getElementById('btn-scale-range-export');
+
+function countTimelineItemsPast(cutoff) {
+  let objKeys = 0;
+  for (const list of animator.tracks.values()) {
+    for (const k of list) if (k.time > cutoff + 0.001) objKeys++;
+  }
+  let lightKeys = 0;
+  for (const lk of lightingCtrl.lightingTrack || []) if (lk.time > cutoff + 0.001) lightKeys++;
+  let lightEvents = 0;
+  for (const ev of lightingCtrl.events || []) if (ev.time > cutoff + 0.001) lightEvents++;
+  let shotsPast = 0;
+  let camKeysPast = 0;
+  for (const s of shotMgr.getAll() || []) {
+    if (s.inTime > cutoff + 0.001 || s.outTime > cutoff + 0.001) shotsPast++;
+    for (const ck of s.cameraTrack || []) if (ck.time > cutoff + 0.001) camKeysPast++;
+  }
+  let captionsPast = 0;
+  for (const c of captionMgr.getAll() || []) {
+    if (c.inTime > cutoff + 0.001 || c.outTime > cutoff + 0.001) captionsPast++;
+  }
+  let audioPast = 0;
+  for (const a of audioMgr.clips || []) {
+    if (a.startTime > cutoff + 0.001) audioPast++;
+  }
+  return { objKeys, lightKeys, lightEvents, shotsPast, camKeysPast, captionsPast, audioPast };
+}
 
 if (btnScaleCancel) {
   btnScaleCancel.onclick = () => {
     scaleModal?.classList.add('hidden');
     _pendingDurationChange = null;
     syncDurationUI();
+  };
+}
+if (btnScaleRangeExport) {
+  btnScaleRangeExport.onclick = () => {
+    const p = _pendingDurationChange;
+    scaleModal?.classList.add('hidden');
+    _pendingDurationChange = null;
+    syncDurationUI();
+    if (!p) return;
+    _overrideExportDuration = p.newDur;
+    btnRecord?.click();
   };
 }
 if (btnScaleConfirm) {
@@ -2712,8 +2894,26 @@ function setTimelineDuration(seconds) {
   const lastT = getLastTimelineEventTime();
   if (clamped < lastT - 0.001 && scaleModal) {
     _pendingDurationChange = { oldDur, newDur: clamped };
+    const factor = clamped / oldDur;
+    const counts = countTimelineItemsPast(clamped);
     if (scaleMsg) {
-      scaleMsg.textContent = `The last key or event is at ${lastT.toFixed(2)}s, beyond the new length (${clamped.toFixed(2)}s). Scale all keys, shots, lighting keys, events, captions, and audio start times by ${(clamped / oldDur).toFixed(3)}×, or cancel?`;
+      scaleMsg.textContent = `The last key or event is at ${lastT.toFixed(2)}s, beyond ${clamped.toFixed(2)}s. Scaling moves ALL timing by ${factor.toFixed(3)}× (${oldDur.toFixed(1)}s → ${clamped.toFixed(1)}s). To test without touching your scene, choose Export Range Only.`;
+    }
+    if (scalePreview) {
+      const lines = [];
+      if (counts.objKeys) lines.push(`• ${counts.objKeys} object keyframe(s) past ${clamped}s`);
+      if (counts.shotsPast) lines.push(`• ${counts.shotsPast} shot(s) extending past ${clamped}s`);
+      if (counts.camKeysPast) lines.push(`• ${counts.camKeysPast} camera key(s) past ${clamped}s`);
+      if (counts.lightKeys) lines.push(`• ${counts.lightKeys} lighting key(s) past ${clamped}s`);
+      if (counts.lightEvents) lines.push(`• ${counts.lightEvents} light event(s) past ${clamped}s`);
+      if (counts.captionsPast) lines.push(`• ${counts.captionsPast} caption(s) past ${clamped}s`);
+      if (counts.audioPast) lines.push(`• ${counts.audioPast} audio clip(s) starting past ${clamped}s`);
+      scalePreview.textContent = lines.length > 0
+        ? `Affected timing (would be compressed to ${factor.toFixed(3)}×):\n${lines.join('\n')}`
+        : `All keys will be compressed to ${factor.toFixed(3)}×.`;
+    }
+    if (btnScaleRangeExport) {
+      btnScaleRangeExport.textContent = `Export 0–${clamped}s Range Only`;
     }
     scaleModal.classList.remove('hidden');
     return;
@@ -3143,14 +3343,15 @@ scrubber.addEventListener('input', () => {
 });
 
 // Item 4: Unified pointer scrubbing across the 14px ruler, scrubber, and key lane (rounded to 0.02s)
-const trackWrap = document.querySelector('.timeline-track-wrap');
-if (trackWrap) {
+// Item 1 & 4: Unified pointer scrubbing across the persistent ruler bar (visible in all tabs) and key lane
+const bindScrubSurface = (el) => {
+  if (!el) return;
   let isScrubbingTrack = false;
   const seekFromPointerEvent = (e) => {
-    const cs = getComputedStyle(trackWrap);
+    const cs = getComputedStyle(el);
     const padL = parseFloat(cs.paddingLeft) || 0;
     const padR = parseFloat(cs.paddingRight) || 0;
-    const rect = trackWrap.getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
     const innerW = Math.max(1, rect.width - padL - padR);
     const x = e.clientX - (rect.left + padL);
     const ratio = Math.max(0, Math.min(1, x / innerW));
@@ -3162,25 +3363,29 @@ if (trackWrap) {
     }
     updatePlaybackFrame({ forceFollowShots: shotMgr.followShots && shotMgr.getAll().length > 0 });
   };
-  trackWrap.addEventListener('pointerdown', (e) => {
+  el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     if (e.target.closest('.kf-diamond') || e.target.closest('.shot-strip-block')) return;
     isScrubbingTrack = true;
-    try { trackWrap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     seekFromPointerEvent(e);
   });
-  trackWrap.addEventListener('pointermove', (e) => {
+  el.addEventListener('pointermove', (e) => {
     if (!isScrubbingTrack) return;
     seekFromPointerEvent(e);
   });
   const endScrub = (e) => {
     if (!isScrubbingTrack) return;
     isScrubbingTrack = false;
-    try { trackWrap.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    try { el.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
   };
-  trackWrap.addEventListener('pointerup', endScrub);
-  trackWrap.addEventListener('pointercancel', endScrub);
-}
+  el.addEventListener('pointerup', endScrub);
+  el.addEventListener('pointercancel', endScrub);
+};
+const trackWrap = document.querySelector('.timeline-track-wrap');
+const persistentRulerBar = document.getElementById('persistent-ruler-bar');
+bindScrubSurface(persistentRulerBar);
+bindScrubSurface(trackWrap);
 
 function setPlayState(playing) {
   isPlaying = playing;
@@ -3222,9 +3427,24 @@ function syncFollowShots(checked) {
 followShotsChkTl.onchange = () => syncFollowShots(followShotsChkTl.checked);
 followShotsChkTab.onchange = () => syncFollowShots(followShotsChkTab.checked);
 
+function computeCameraRollFromUp(cam) {
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).normalize();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  // If looking almost straight up or down, treat as level (0 roll)
+  if (Math.abs(fwd.dot(worldUp)) > 0.995) return 0;
+  const levelRight = new THREE.Vector3().crossVectors(fwd, worldUp).normalize();
+  const levelUp = new THREE.Vector3().crossVectors(levelRight, fwd).normalize();
+  const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion).normalize();
+  const sinR = camUp.dot(levelRight);
+  const cosR = camUp.dot(levelUp);
+  const roll = Math.atan2(sinR, cosR);
+  return Math.abs(roll) < 0.005 ? 0 : Number(roll.toFixed(4));
+}
+
 function captureCameraAsShotObj(nameOverride = null) {
   const win = shotMgr.getNextDefaultWindow(animator.duration);
   const name = nameOverride || `Shot ${shotMgr.getAll().length + 1}`;
+  const trueRoll = computeCameraRollFromUp(camera);
   if (cameraMount) {
     return {
       name,
@@ -3236,7 +3456,7 @@ function captureCameraAsShotObj(nameOverride = null) {
       localOffset: [...cameraMount.localOffset],
       localLookAt: [...cameraMount.localLookAt],
       fov: camera.fov,
-      roll: camera.rotation.z
+      roll: trueRoll
     };
   }
   return {
@@ -3247,9 +3467,53 @@ function captureCameraAsShotObj(nameOverride = null) {
     position: camera.position.toArray().map((n) => Number(n.toFixed(2))),
     target: orbit.target.toArray().map((n) => Number(n.toFixed(2))),
     fov: camera.fov,
-    roll: camera.rotation.z
+    roll: trueRoll
   };
 }
+
+function syncTypedCamInputs() {
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el && document.activeElement !== el) el.value = String(Number(v.toFixed(2)));
+  };
+  setVal('shot-cam-px', camera.position.x);
+  setVal('shot-cam-py', camera.position.y);
+  setVal('shot-cam-pz', camera.position.z);
+  setVal('shot-cam-tx', orbit.target.x);
+  setVal('shot-cam-ty', orbit.target.y);
+  setVal('shot-cam-tz', orbit.target.z);
+  const fovEl = document.getElementById('shot-cam-fov');
+  if (fovEl && document.activeElement !== fovEl) fovEl.value = String(Math.round(camera.fov));
+}
+syncTypedCamInputs();
+
+document.getElementById('btn-apply-typed-cam')?.addEventListener('click', () => {
+  const num = (id, fallback) => {
+    const v = parseFloat(document.getElementById(id)?.value);
+    return Number.isFinite(v) ? v : fallback;
+  };
+  detachCameraMount();
+  camera.position.set(
+    num('shot-cam-px', camera.position.x),
+    num('shot-cam-py', camera.position.y),
+    num('shot-cam-pz', camera.position.z)
+  );
+  orbit.target.set(
+    num('shot-cam-tx', orbit.target.x),
+    num('shot-cam-ty', orbit.target.y),
+    num('shot-cam-tz', orbit.target.z)
+  );
+  const nextFov = Math.max(15, Math.min(110, num('shot-cam-fov', camera.fov)));
+  camera.fov = nextFov;
+  camera.updateProjectionMatrix();
+  camera.lookAt(orbit.target);
+  orbit.update();
+  const fovSlider = document.getElementById('cam-fov-slider');
+  const fovVal = document.getElementById('cam-fov-val');
+  if (fovSlider) fovSlider.value = String(Math.round(nextFov));
+  if (fovVal) fovVal.textContent = `${Math.round(nextFov)}°`;
+  syncTypedCamInputs();
+});
 
 document.getElementById('btn-save-shot').onclick = () => {
   pushUndo();
@@ -3257,6 +3521,7 @@ document.getElementById('btn-save-shot').onclick = () => {
   const data = captureCameraAsShotObj(inp.value.trim() || null);
   inp.value = '';
   shotMgr.addShot(data);
+  syncTypedCamInputs();
   renderShotsList();
   renderShotsStrip();
   updateDockBadges();
@@ -3412,6 +3677,14 @@ function renderShotsList() {
     metaBadge.className = 'shot-meta-badge';
     metaBadge.textContent = `FOV ${Math.round(pose.fov)}° · ${pose.distance.toFixed(1)}st`;
     row.appendChild(metaBadge);
+
+    if ((!Array.isArray(shot.cameraTrack) || shot.cameraTrack.length === 0) && Math.abs(Number(shot.roll) || 0) > 0.01) {
+      const warnBadge = document.createElement('span');
+      warnBadge.className = 'shot-meta-badge';
+      warnBadge.style.color = '#fbbf24';
+      warnBadge.textContent = `⚠ No key · Roll ${Math.round(THREE.MathUtils.radToDeg(shot.roll))}°`;
+      row.appendChild(warnBadge);
+    }
 
     if (framing) {
       const subjBadge = document.createElement('span');
@@ -4223,9 +4496,18 @@ function syncHourReadoutOnly() {
     slider.value = String(lightingCtrl.hour);
   }
   if (readout) {
+    const h = ((lightingCtrl.hour % 24) + 24) % 24;
     const elev = Math.round(lightingCtrl.sunElevationDeg);
-    const label = elev < 0 ? 'NIGHT' : elev < 4 ? 'DUSK' : (lightingCtrl.mode === 'day' ? 'DAY' : 'AUTO');
-    const prac = elev < 4 || lightingCtrl.mode === 'night' ? 'Lights ON' : 'Lights OFF';
+    let label = 'NIGHT';
+    if (elev >= 0) {
+      if (h < 7.5) label = 'DAWN';
+      else if (h < 11.0) label = 'MORNING';
+      else if (h < 13.5) label = 'NOON';
+      else if (h < 16.5) label = 'AFTERNOON';
+      else label = 'DUSK';
+    }
+    if (lightingCtrl.mode === 'day' && elev >= 40) label = 'DAY';
+    const prac = elev < 6 || lightingCtrl.mode === 'night' ? 'Lights ON' : 'Lights OFF';
     readout.textContent = `${formatHourHHMM(lightingCtrl.hour)} - ${label} (${elev}°) - ${prac}`;
   }
 }
@@ -4572,10 +4854,12 @@ if (lightHourSlider) {
     currentSky = 'auto';
     lightingCtrl.applyHour(parseFloat(lightHourSlider.value));
     lightingCtrl.applyPracticalStates(playTime);
+    rebuildSkyEnvironment();
     syncLightingReadout();
   };
   lightHourSlider.onchange = () => {
     pushUndo();
+    rebuildSkyEnvironment();
     renderLightsPanel();
   };
 }
@@ -4617,14 +4901,14 @@ syncLightingReadout();
 
 // Sky & Atmosphere — 10 presets (day, night, sunset, neon + overcast, dawn, golden, storm, foggy, space)
 const SKY_PRESETS = {
-  sunset: { hor: '#e08952', top: '#3c4678', hemi: '#fed7aa', amb: 0.72, sun: '#fb923c', intensity: 1.5, elev: 10, hour: 18.2, fog: 0.14, expEV: 0.05, practicals: true },
-  neon: { hor: '#16092a', top: '#070210', hemi: '#4c1d95', amb: 0.45, sun: '#c084fc', intensity: 0.85, elev: 35, hour: 23.0, fog: 0.16, expEV: 0.25, practicals: true },
-  overcast: { hor: '#B9BEC6', top: '#8F97A3', hemi: '#B9BEC6', amb: 0.90, sun: '#DCE0E6', intensity: 1.0, elev: 60, hour: 12.5, fog: 0.16, expEV: Math.log2(1.05), practicals: false },
-  dawn: { hor: '#F0A98C', top: '#4A5E8C', hemi: '#F0A98C', amb: 0.65, sun: '#FFC8A0', intensity: 1.2, elev: 8, hour: 6.3, fog: 0.12, expEV: Math.log2(1.15), practicals: 'auto' },
-  golden: { hor: '#F2B36B', top: '#6A6FA0', hemi: '#F2B36B', amb: 0.78, sun: '#FFD08A', intensity: 1.8, elev: 14, hour: 17.2, fog: 0.10, expEV: Math.log2(1.10), practicals: false },
-  storm: { hor: '#4A4F58', top: '#23262C', hemi: '#4A4F58', amb: 0.42, sun: '#8E99AD', intensity: 0.5, elev: 40, hour: 15.0, fog: 0.24, expEV: Math.log2(1.20), practicals: true },
-  foggy: { hor: '#C7CBD1', top: '#A9B0B8', hemi: '#C7CBD1', amb: 0.82, sun: '#E6E9EE', intensity: 0.9, elev: 30, hour: 9.0, fog: 0.50, expEV: Math.log2(1.10), practicals: false },
-  space: { hor: '#05060C', top: '#010104', hemi: '#181E38', amb: 0.18, sun: '#DCE8FF', intensity: 0.3, elev: 70, hour: 0.0, fog: 0.02, expEV: Math.log2(1.40), practicals: true }
+  sunset: { hor: '#e08952', top: '#3c4678', hemi: '#fed7aa', amb: 0.72, sun: '#fb923c', intensity: 1.7, elev: 12, hour: 18.2, fog: 0.09, expEV: 0.05, practicals: true },
+  neon: { hor: '#16092a', top: '#070210', hemi: '#4c1d95', amb: 0.45, sun: '#c084fc', intensity: 0.85, elev: 35, hour: 23.0, fog: 0.03, expEV: 0.25, practicals: true },
+  overcast: { hor: '#B9BEC6', top: '#8F97A3', hemi: '#B9BEC6', amb: 0.82, sun: '#DCE0E6', intensity: 1.15, elev: 60, hour: 12.5, fog: 0.02, expEV: Math.log2(1.05), practicals: false },
+  dawn: { hor: '#F0A98C', top: '#4A5E8C', hemi: '#F0A98C', amb: 0.65, sun: '#FFC8A0', intensity: 1.35, elev: 10, hour: 6.3, fog: 0.08, expEV: Math.log2(1.12), practicals: 'auto' },
+  golden: { hor: '#F2B36B', top: '#5D6FA8', hemi: '#F2B36B', amb: 0.74, sun: '#FFD08A', intensity: 1.9, elev: 16, hour: 17.2, fog: 0.07, expEV: Math.log2(1.08), practicals: false },
+  storm: { hor: '#4A4F58', top: '#23262C', hemi: '#4A4F58', amb: 0.46, sun: '#8E99AD', intensity: 0.65, elev: 40, hour: 15.0, fog: 0.03, expEV: Math.log2(1.15), practicals: true },
+  foggy: { hor: '#C7CBD1', top: '#A9B0B8', hemi: '#C7CBD1', amb: 0.82, sun: '#E6E9EE', intensity: 0.9, elev: 30, hour: 9.0, fog: 0.42, expEV: Math.log2(1.08), practicals: false },
+  space: { hor: '#05060C', top: '#010104', hemi: '#181E38', amb: 0.22, sun: '#DCE8FF', intensity: 0.5, elev: 70, hour: 0.0, fog: 0.0, expEV: Math.log2(1.25), practicals: true }
 };
 
 function applySkyPreset(skyKey, { recordKey = false } = {}) {
@@ -4660,6 +4944,7 @@ function applySkyPreset(skyKey, { recordKey = false } = {}) {
   if (skyDome?.material?.uniforms) {
     skyDome.material.uniforms.uHorizon.value.set(s.hor);
     skyDome.material.uniforms.uTop.value.set(s.top);
+    lightingCtrl.setSkyboxPreset(skyKey, 1.0);
   }
   scene.background = new THREE.Color(s.hor);
   lightingCtrl._lastSkyHorizon = new THREE.Color(s.hor);
@@ -4817,21 +5102,36 @@ btnRecord.onclick = async () => {
   if (!recorder.isRecording) {
     setPlayState(false);
 
-    const duration = animator.duration;
+    const exportRangeDur = _overrideExportDuration;
+    _overrideExportDuration = null;
+    const duration = exportRangeDur !== null ? exportRangeDur : animator.duration;
     const hasShots = shotMgr.getAll().length > 0;
     const savedSelVis = selectionBox.visible;
     const savedTransformVis = transform.getHelper().visible;
     const savedCapPreviewDisplay = document.getElementById('caption-preview-layer').style.display;
     const totalFrames = Math.max(1, Math.round(duration * 30));
 
+    // Item 3: Never silently drop imported audio clips on export
+    const includeAudioChk = document.getElementById('rec-include-audio-chk');
+    let includeAudio = includeAudioChk ? includeAudioChk.checked : true;
+    const audioClipCount = audioMgr.clips?.length || 0;
+    if (!includeAudio && audioClipCount > 0) {
+      const dropOk = window.confirm(
+        `Export Audio is OFF, so ${audioClipCount} audio clip(s) (Voice/Effects/Music) will be DROPPED from this export.\n\nClick OK to export SILENT video, or Cancel to turn Export Audio back on.`
+      );
+      if (!dropOk) {
+        if (includeAudioChk) includeAudioChk.checked = true;
+        includeAudio = true;
+      }
+    }
+
     btnRecord.classList.add('recording');
     btnRecord.textContent = '⏹ Cancel Export';
     recHud.classList.remove('hidden');
-    recHud.textContent = `● Preparing audio...`;
+    recHud.textContent = exportRangeDur !== null ? `● Exporting 0–${duration}s range...` : `● Preparing audio...`;
     specBadge.textContent = `Rendering 0/${totalFrames}f @ 30fps`;
 
     // Render all 3 audio tracks + voice-triggered music ducking offline at 48kHz stereo (unless Export Audio is unchecked)
-    const includeAudio = document.getElementById('rec-include-audio-chk')?.checked !== false;
     let offlineAudioBuffer = null;
     if (includeAudio) {
       try {

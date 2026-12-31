@@ -301,6 +301,39 @@ export function createBaconTorsoTexture() {
   return tex;
 }
 
+// Classic Roblox R6 Shirt Decal Texture (flat, crisp neckline/hem/seam, zero murky noise)
+export function createShirtDecalTexture(shirtColor = '#0D69AC', trimColor = null) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = shirtColor;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Crisp crew collar cutout hint at top center
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.beginPath();
+  ctx.arc(128, 0, 44, 0, Math.PI);
+  ctx.fill();
+  ctx.fillStyle = trimColor || 'rgba(255,255,255,0.28)';
+  ctx.beginPath();
+  ctx.arc(128, 0, 36, 0, Math.PI);
+  ctx.fill();
+
+  // Subtle side/waist stitching & bottom hem line
+  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  ctx.fillRect(0, 232, 256, 6);
+  ctx.fillRect(0, 238, 256, 18);
+  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  ctx.fillRect(10, 12, 4, 218);
+  ctx.fillRect(242, 12, 4, 218);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 // Classic Roblox Jeans + Sneakers Leg Texture
 export function createJeansLegTexture(pantsColor = '#2E4057') {
   const canvas = document.createElement('canvas');

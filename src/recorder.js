@@ -191,7 +191,7 @@ export class ShortsVideoRecorder {
   }) {
     if (this.isRecording) return null;
 
-    const encConfig = await selectBestEncoderConfig();
+    const encConfig = await selectBestEncoderConfig({ requireAudio: Boolean(audioBuffer) });
     if (encConfig.container === 'unsupported') {
       alert('This browser does not support WebCodecs fixed-step MP4 encoding. Please use Chrome, Edge, or Safari.');
       return null;
@@ -208,6 +208,7 @@ export class ShortsVideoRecorder {
     const frameDurationUs = 1_000_000 / RECORD_FPS;
 
     const hasAudio = !!(audioBuffer && encConfig.audioCodec && encConfig.muxerAudioCodec);
+    const audioSampleRate = encConfig.audioSampleRate || RECORD_SAMPLE_RATE;
 
     // Build muxer
     let muxer;
@@ -224,7 +225,7 @@ export class ShortsVideoRecorder {
         audio: hasAudio
           ? {
               codec: encConfig.muxerAudioCodec,
-              sampleRate: RECORD_SAMPLE_RATE,
+              sampleRate: audioSampleRate,
               numberOfChannels: 2
             }
           : undefined,
@@ -242,7 +243,7 @@ export class ShortsVideoRecorder {
         audio: hasAudio
           ? {
               codec: encConfig.muxerAudioCodec,
-              sampleRate: RECORD_SAMPLE_RATE,
+              sampleRate: audioSampleRate,
               numberOfChannels: 2
             }
           : undefined
@@ -278,7 +279,7 @@ export class ShortsVideoRecorder {
       });
       audioEncoder.configure({
         codec: encConfig.audioCodec,
-        sampleRate: RECORD_SAMPLE_RATE,
+        sampleRate: audioSampleRate,
         numberOfChannels: 2,
         bitrate: RECORD_AUDIO_BPS
       });

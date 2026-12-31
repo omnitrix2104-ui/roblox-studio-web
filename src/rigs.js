@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   createFaceDecalTexture,
   createBaconTorsoTexture,
+  createShirtDecalTexture,
   createJeansLegTexture
 } from './textures.js';
 
@@ -462,6 +463,11 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
     const sideMat = makeLimbMat(preset.torso);
     const frontMat = makeLimbMat('#ffffff', jacketTex);
     torsoMat = [sideMat, sideMat, sideMat, sideMat, frontMat, sideMat];
+  } else if (presetKey !== 'Dummy') {
+    const shirtTex = createShirtDecalTexture(preset.torso, preset.head);
+    const sideMat = makeLimbMat(preset.torso);
+    const fbMat = makeLimbMat('#ffffff', shirtTex);
+    torsoMat = [sideMat, sideMat, sideMat, sideMat, fbMat, fbMat];
   } else {
     torsoMat = makeLimbMat(preset.torso);
   }

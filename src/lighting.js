@@ -19,12 +19,12 @@ export const DAY_PRESET = {
   sunColor: [1.0, 0.97, 0.9],
   sunElevationDeg: 55,
   skyHorizon: [0.55, 0.72, 0.92],
-  skyTop: [0.32, 0.55, 0.88],
-  ambientIntensity: 1.0,
+  skyTop: [0.22, 0.48, 0.88],
+  ambientIntensity: 0.78,
   ambientColor: null, // follows skyHorizon by day
-  fogDensity: 0.15,
-  fogStart: 40,
-  fogEnd: 160,
+  fogDensity: 0.02,
+  fogStart: 120,
+  fogEnd: 420,
   exposureEV: 0.0,
   exposure: 1.0,
   practicalsOn: false,
@@ -35,16 +35,16 @@ export const DAY_PRESET = {
 export const NIGHT_PRESET = {
   mode: 'night',
   sunOn: false,
-  moonIntensity: 0.15,
+  moonIntensity: 0.2,
   moonColor: [0.78, 0.86, 1.0],
   moonElevationDeg: 35,
-  skyHorizon: [0.018, 0.028, 0.055],
-  skyTop: [0.006, 0.010, 0.024],
+  skyHorizon: [0.024, 0.036, 0.072],
+  skyTop: [0.008, 0.012, 0.032],
   ambientIntensity: 0.35,
   ambientColor: '#1A2340',
-  fogDensity: 0.15,
-  fogStart: 40,
-  fogEnd: 160,
+  fogDensity: 0.02,
+  fogStart: 100,
+  fogEnd: 380,
   exposureEV: 0.0,
   exposure: 1.0,
   practicalsOn: true,
@@ -54,19 +54,173 @@ export const NIGHT_PRESET = {
 
 export const PRACTICAL_GROUPS = ['STREET', 'BUILDING', 'VEHICLE'];
 
-// Flat gradient sky dome (horizon -> top, zero clouds/noise/grime)
+const _skyboxCache = new Map();
+
+export const SKYBOX_THEMES = {
+  day:      { top: '#2466CC', mid: '#5D9BE8', hor: '#B6D9FA', cloud: '#FFFFFF', cloudAlpha: 0.72, sun: '#FFF7D6', sunY: 0.30, stars: 0, moon: false },
+  night:    { top: '#050918', mid: '#0C1632', hor: '#1A274A', cloud: '#1E2A44', cloudAlpha: 0.35, sun: null, stars: 480, moon: true },
+  sunset:   { top: '#2B3568', mid: '#8A4E7A', hor: '#F28E4B', cloud: '#FFB878', cloudAlpha: 0.62, sun: '#FFE199', sunY: 0.44, stars: 40, moon: false },
+  neon:     { top: '#070212', mid: '#1E0A3C', hor: '#5E1A8F', cloud: '#8E2DE2', cloudAlpha: 0.28, sun: null, stars: 260, moon: false, neon: true },
+  overcast: { top: '#788496', mid: '#9CA6B4', hor: '#C4CCD6', cloud: '#DCE1E8', cloudAlpha: 0.85, sun: null, stars: 0, moon: false },
+  dawn:     { top: '#3D568C', mid: '#8C7BA6', hor: '#F5B595', cloud: '#FFD9C2', cloudAlpha: 0.58, sun: '#FFE8CC', sunY: 0.45, stars: 25, moon: false },
+  golden:   { top: '#4369A8', mid: '#9BA0B8', hor: '#F5BC70', cloud: '#FFE4B0', cloudAlpha: 0.60, sun: '#FFF0B8', sunY: 0.40, stars: 0, moon: false },
+  storm:    { top: '#1A2029', mid: '#323B48', hor: '#525C6B', cloud: '#262D38', cloudAlpha: 0.88, sun: null, stars: 0, moon: false },
+  foggy:    { top: '#9DA7B2', mid: '#BEC5CE', hor: '#DCE0E6', cloud: '#E8ECF0', cloudAlpha: 0.78, sun: null, stars: 0, moon: false },
+  space:    { top: '#010105', mid: '#040610', hor: '#0D1328', cloud: '#3E2F78', cloudAlpha: 0.22, sun: null, stars: 720, moon: true, nebula: true }
+};
+
+export function createPresetSkyboxTexture(presetName = 'day') {
+  const key = SKYBOX_THEMES[presetName] ? presetName : 'day';
+  if (_skyboxCache.has(key)) return _skyboxCache.get(key);
+  const t = SKYBOX_THEMES[key];
+
+  const w = 1024;
+  const h = 512;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+
+  // Vertical sky gradient (zenith -> mid -> horizon -> lower ground bounce)
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0.0, t.top);
+  g.addColorStop(0.32, t.mid);
+  g.addColorStop(0.50, t.hor);
+  g.addColorStop(0.58, t.hor);
+  g.addColorStop(1.0, t.top);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  // Deterministic PRNG per preset
+  let s = key.charCodeAt(0) * 997 + key.length * 131;
+  const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+
+  // Optional space nebula streak
+  if (t.nebula) {
+    ctx.save();
+    const ng = ctx.createRadialGradient(w * 0.55, h * 0.26, 20, w * 0.55, h * 0.26, 280);
+    ng.addColorStop(0.0, 'rgba(110, 72, 210, 0.36)');
+    ng.addColorStop(0.5, 'rgba(42, 118, 210, 0.16)');
+    ng.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = ng;
+    ctx.fillRect(0, 0, w, h * 0.55);
+    ctx.restore();
+  }
+
+  // Stars (night / space / sunset / dawn / neon)
+  if (t.stars > 0) {
+    for (let i = 0; i < t.stars; i++) {
+      const sx = rnd() * w;
+      const sy = rnd() * (h * 0.48);
+      const rad = rnd() > 0.9 ? 1.8 : 0.9 + rnd() * 0.7;
+      ctx.fillStyle = `rgba(255,255,255,${0.35 + rnd() * 0.65})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Neon horizon glow band
+  if (t.neon) {
+    const hg = ctx.createLinearGradient(0, h * 0.40, 0, h * 0.53);
+    hg.addColorStop(0.0, 'rgba(236, 72, 153, 0)');
+    hg.addColorStop(0.75, 'rgba(236, 72, 153, 0.35)');
+    hg.addColorStop(1.0, 'rgba(168, 85, 247, 0.55)');
+    ctx.fillStyle = hg;
+    ctx.fillRect(0, h * 0.40, w, h * 0.13);
+  }
+
+  // Sun disc & soft atmospheric glow
+  if (t.sun) {
+    const sx = w * 0.62;
+    const sy = h * (t.sunY ?? 0.32);
+    const sg = ctx.createRadialGradient(sx, sy, 8, sx, sy, 110);
+    sg.addColorStop(0.0, '#FFFFFF');
+    sg.addColorStop(0.18, t.sun);
+    sg.addColorStop(0.45, 'rgba(255,240,200,0.28)');
+    sg.addColorStop(1.0, 'rgba(255,240,200,0.0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 110, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Moon disc
+  if (t.moon) {
+    const mx = w * 0.30;
+    const my = h * 0.22;
+    const mg = ctx.createRadialGradient(mx, my, 4, mx, my, 52);
+    mg.addColorStop(0.0, '#F5F8FF');
+    mg.addColorStop(0.28, '#DCE8FF');
+    mg.addColorStop(0.55, 'rgba(180,205,255,0.20)');
+    mg.addColorStop(1.0, 'rgba(180,205,255,0)');
+    ctx.fillStyle = mg;
+    ctx.beginPath();
+    ctx.arc(mx, my, 52, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fluffy layered cumulus clouds (wrapped seamlessly across x=0 and x=w!)
+  if (t.cloudAlpha > 0 && !t.nebula) {
+    const cloudCount = key === 'overcast' || key === 'storm' ? 32 : 20;
+    for (let i = 0; i < cloudCount; i++) {
+      const cx = rnd() * w;
+      const cy = h * (0.14 + rnd() * 0.30);
+      const cw = 60 + rnd() * 110;
+      const ch = 16 + rnd() * 26;
+      const drawPuffSet = (ox) => {
+        ctx.save();
+        ctx.globalAlpha = t.cloudAlpha * (0.55 + rnd() * 0.45);
+        ctx.fillStyle = t.cloud;
+        for (let p = 0; p < 5; p++) {
+          const px = ox + (p - 2) * (cw * 0.18) + (rnd() - 0.5) * 14;
+          const py = cy + (Math.abs(p - 2) * 3.5) + (rnd() - 0.5) * 6;
+          const rx = cw * (0.20 + rnd() * 0.12);
+          const ry = ch * (0.45 + rnd() * 0.35);
+          ctx.beginPath();
+          ctx.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Soft underside shading for depth
+        ctx.globalAlpha = t.cloudAlpha * 0.18;
+        ctx.fillStyle = key === 'storm' ? '#0F131A' : '#5E7290';
+        ctx.beginPath();
+        ctx.ellipse(ox, cy + ch * 0.42, cw * 0.48, ch * 0.28, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      drawPuffSet(cx);
+      if (cx < cw) drawPuffSet(cx + w);
+      if (cx > w - cw) drawPuffSet(cx - w);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.needsUpdate = true;
+  _skyboxCache.set(key, tex);
+  return tex;
+}
+
+// Sky dome supporting BOTH real preset skybox textures AND live hour-gradient blending
 export function createSkyGradientDome() {
-  const geo = new THREE.SphereGeometry(460, 24, 16);
+  const geo = new THREE.SphereGeometry(460, 32, 20);
+  const initialTex = createPresetSkyboxTexture('day');
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
       uHorizon: { value: new THREE.Color(...DAY_PRESET.skyHorizon) },
-      uTop: { value: new THREE.Color(...DAY_PRESET.skyTop) }
+      uTop: { value: new THREE.Color(...DAY_PRESET.skyTop) },
+      uMap: { value: initialTex },
+      uUseMap: { value: 1.0 }
     },
     vertexShader: `
       varying vec3 vWorldPos;
+      varying vec2 vUv;
       void main() {
+        vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -75,11 +229,16 @@ export function createSkyGradientDome() {
     fragmentShader: `
       uniform vec3 uHorizon;
       uniform vec3 uTop;
+      uniform sampler2D uMap;
+      uniform float uUseMap;
       varying vec3 vWorldPos;
+      varying vec2 vUv;
       void main() {
         float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
         float t = pow(h, 0.65);
-        gl_FragColor = vec4(mix(uHorizon, uTop, t), 1.0);
+        vec3 grad = mix(uHorizon, uTop, t);
+        vec3 mapCol = texture2D(uMap, vUv).rgb;
+        gl_FragColor = vec4(mix(grad, mapCol, clamp(uUseMap, 0.0, 1.0)), 1.0);
       }
     `
   });
@@ -109,10 +268,10 @@ export class LightingController {
     this.ambientColor = null; // null = follow sky horizon by day, '#1A2340' at night
     this.nightAmbientColor = '#1A2340';
     this.moonIntensity = NIGHT_PRESET.moonIntensity; // 0..2 (default 0.15)
-    this.fogDensity = 0.15; // 0..1 (0 = none)
+    this.fogDensity = DAY_PRESET.fogDensity; // 0..1 (0 = none, 0.02 clear day)
     this.fogColor = null; // null = sky horizon at current hour
-    this.fogStart = 40; // 10..200 studs
-    this.fogEnd = 160; // 40..500 studs
+    this.fogStart = DAY_PRESET.fogStart; // 10..250 studs
+    this.fogEnd = DAY_PRESET.fogEnd; // 40..500 studs
 
     // Group states: null = follow preset/auto, true/false = explicit override
     this.groupOverrides = { STREET: null, BUILDING: null, VEHICLE: null };
@@ -202,10 +361,10 @@ export class LightingController {
       return;
     }
     const baseColor = this.fogColor ? new THREE.Color(this.fogColor) : skyHorizon;
-    const near = Math.max(10, Math.min(200, this.fogStart));
+    const near = Math.max(10, Math.min(250, this.fogStart));
     const baseFar = Math.max(near + 5, Math.min(500, this.fogEnd));
-    // Density 0.15 matches exact [near..baseFar]; higher density pulls far closer, lower pushes it farther
-    const densityScale = 0.15 / Math.max(0.03, this.fogDensity);
+    // Density 0.15 matches exact [near..baseFar]; lower density (e.g. 0.02) pushes fog far past the street!
+    const densityScale = 0.15 / Math.max(0.005, this.fogDensity);
     const far = Math.max(near + 5, near + (baseFar - near) * densityScale);
     if (this.scene.fog && this.scene.fog.isFog) {
       this.scene.fog.color.copy(baseColor);
@@ -219,37 +378,39 @@ export class LightingController {
   // Compute smooth continuous lighting values for hour ∈ [0, 24]
   computeAutoState(hour) {
     const h = ((hour % 24) + 24) % 24;
-    // Solar elevation curve: sunrise ~6:00, noon ~12:00 (55°), sunset ~18:00
-    const sunRad = ((h - 6) / 12) * Math.PI;
-    const sunElev = Math.sin(sunRad) * 55; // -55° .. +55°
-    const duskTrigger = sunElev < 4.0;
+    // Solar elevation curve: sunrise ~5:30, noon 12:00 (78°, shortest shadow!), sunset ~18:30
+    const sunRad = ((h - 5.5) / 13.0) * Math.PI;
+    const sunElev = Math.sin(sunRad) * 78; // -78° .. +78°
+    const duskTrigger = sunElev < 6.0;
 
-    // Day blend: 1 when elev >= 18°, 0 when elev <= -10°
-    const dayFactor = Math.max(0, Math.min(1, (sunElev + 10) / 28));
-    // Sunset / dusk warmth peak near elev = 0..8° (retuned so ground & 40-stud buildings stay readable!)
-    const sunsetFactor = Math.max(0, 1 - Math.abs(sunElev - 2) / 18) * (sunElev > -14 ? 1 : 0);
+    // Day blend: 1 when elev >= 22°, 0 when elev <= -8°
+    const dayFactor = Math.max(0, Math.min(1, (sunElev + 8) / 30));
+    // Warm sunrise/sunset tint near horizon (strongest at hours 6 & 18)
+    const sunsetFactor = Math.max(0, 1 - Math.abs(sunElev - 6) / 24) * (sunElev > -12 ? 1 : 0);
 
     const dayHor = new THREE.Color(...DAY_PRESET.skyHorizon);
     const dayTop = new THREE.Color(...DAY_PRESET.skyTop);
     const nightHor = new THREE.Color(...NIGHT_PRESET.skyHorizon);
     const nightTop = new THREE.Color(...NIGHT_PRESET.skyTop);
-    const duskHor = new THREE.Color(0.92, 0.56, 0.34);
-    const duskTop = new THREE.Color(0.26, 0.30, 0.52);
+    const duskHor = new THREE.Color(0.95, 0.54, 0.30);
+    const duskTop = new THREE.Color(0.24, 0.32, 0.58);
 
-    const skyHorizon = lerpColor(nightHor, dayHor, dayFactor).lerp(duskHor, sunsetFactor * 0.72);
-    const skyTop = lerpColor(nightTop, dayTop, dayFactor).lerp(duskTop, sunsetFactor * 0.45);
+    const skyHorizon = lerpColor(nightHor, dayHor, dayFactor).lerp(duskHor, sunsetFactor * 0.78);
+    const skyTop = lerpColor(nightTop, dayTop, dayFactor).lerp(duskTop, sunsetFactor * 0.50);
 
-    const sunColor = new THREE.Color(...DAY_PRESET.sunColor).lerp(new THREE.Color(1.0, 0.68, 0.40), sunsetFactor * 0.68);
+    const sunColor = new THREE.Color(...DAY_PRESET.sunColor).lerp(new THREE.Color(1.0, 0.60, 0.32), sunsetFactor * 0.85);
     const moonColor = new THREE.Color(...NIGHT_PRESET.moonColor);
 
-    const isDayLight = sunElev >= 1.5;
-    const azimuthRad = ((h - 6) / 12) * Math.PI * 0.8 - 0.6;
-    // Moon direction follows the sun angle inverted!
+    const isDayLight = sunElev >= 0.0;
+    // Full East (+X, h=6) -> South-Overhead (Z, h=12) -> West (-X, h=18) azimuth sweep
+    const dayT = Math.max(0, Math.min(1, (h - 5.5) / 13.0));
+    const azimuthRad = THREE.MathUtils.lerp(Math.PI * 0.52, -Math.PI * 0.52, dayT);
     const lightIntensity = isDayLight
-      ? THREE.MathUtils.lerp(0.85, DAY_PRESET.sunIntensity, dayFactor)
+      ? THREE.MathUtils.lerp(1.15, DAY_PRESET.sunIntensity, Math.pow(dayFactor, 0.7))
       : this.moonIntensity;
     const lightColor = isDayLight ? sunColor : moonColor;
-    const lightElevDeg = isDayLight ? Math.max(7, sunElev) : Math.max(12, Math.abs(sunElev));
+    // Keep actual sun angle down to 8° at dawn/dusk so shadows stretch dramatically long!
+    const lightElevDeg = isDayLight ? Math.max(8, sunElev) : Math.max(14, Math.abs(sunElev));
     const lightAzimuthRad = isDayLight ? azimuthRad : azimuthRad + Math.PI;
 
     const nightAmbCol = new THREE.Color(this.nightAmbientColor || '#1A2340');
@@ -258,7 +419,7 @@ export class LightingController {
       NIGHT_PRESET.ambientIntensity,
       DAY_PRESET.ambientIntensity,
       dayFactor
-    ) + sunsetFactor * 0.22; // keep dusk ground readable well past the character
+    ) + sunsetFactor * 0.14;
 
     return {
       sunElevDeg: sunElev,
@@ -352,6 +513,13 @@ export class LightingController {
     return st;
   }
 
+  setSkyboxPreset(presetName, blend = 1.0) {
+    if (!this.skyDome?.material?.uniforms) return;
+    const tex = createPresetSkyboxTexture(presetName);
+    this.skyDome.material.uniforms.uMap.value = tex;
+    this.skyDome.material.uniforms.uUseMap.value = Math.max(0, Math.min(1, blend));
+  }
+
   _applyPresetValues(st) {
     this._currentSunElevDeg = st.sunElevDeg;
     this._currentPracticalsDefaultOn = st.practicalsOn;
@@ -359,10 +527,21 @@ export class LightingController {
     this._currentNeonEmissive = st.neonEmissive;
     this._lastSkyHorizon = st.skyHorizon.clone();
 
-    // Update sky dome gradient & matching linear Fog
+    // Update sky dome gradient, skybox texture & matching linear Fog
     if (this.skyDome?.material?.uniforms) {
       this.skyDome.material.uniforms.uHorizon.value.copy(st.skyHorizon);
       this.skyDome.material.uniforms.uTop.value.copy(st.skyTop);
+      if (this.mode === 'day') {
+        this.setSkyboxPreset('day', 1.0);
+      } else if (this.mode === 'night') {
+        this.setSkyboxPreset('night', 1.0);
+      } else {
+        const elev = st.sunElevDeg;
+        if (elev < -4) this.setSkyboxPreset('night', 0.85);
+        else if (elev < 14) this.setSkyboxPreset(this.hour < 12 ? 'dawn' : 'sunset', 0.72);
+        else if (elev < 28) this.setSkyboxPreset('golden', 0.55);
+        else this.setSkyboxPreset('day', 0.85);
+      }
     }
     this.scene.background = st.skyHorizon.clone();
     this._applyLinearFog(st.skyHorizon);

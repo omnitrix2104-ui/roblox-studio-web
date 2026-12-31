@@ -75,29 +75,29 @@ function addFramedDoor(parent, name, wZ, hY, accentColor, x, z, sideSign = 1) {
   const frameCol = '#47433E';
   const offset = sideSign * 0.18;
   // Front concrete step
-  g.add(createRobloxPart('Block', { name: 'Step', size: [1.8, 0.45, wZ + 1.4], color: '#787570', material: 'SmoothPlastic', position: [sideSign * 0.75, 0.22, 0] }));
-  // Door slab (1 accent colour)
-  g.add(createRobloxPart('Block', { name: 'DoorSlab', size: [0.28, hY, wZ], color: accentColor, material: 'SmoothPlastic', position: [offset * 0.6, hY / 2 + 0.35, 0] }));
+  g.add(createRobloxPart('Block', { name: 'Step', size: [1.8, 0.45, wZ + 1.4], color: '#8C8982', material: 'Concrete', position: [sideSign * 0.75, 0.22, 0] }));
+  // Door slab (wood grain with 1 crisp accent colour)
+  g.add(createRobloxPart('Block', { name: 'DoorSlab', size: [0.28, hY, wZ], color: accentColor, material: 'Wood', position: [offset * 0.6, hY / 2 + 0.35, 0] }));
   // Outer 3-sided door frame
-  g.add(createRobloxPart('Block', { name: 'DoorTop', size: [0.46, 0.42, wZ + 0.84], color: frameCol, material: 'SmoothPlastic', position: [offset, hY + 0.56, 0] }));
-  g.add(createRobloxPart('Block', { name: 'DoorJambL', size: [0.46, hY + 0.4, 0.42], color: frameCol, material: 'SmoothPlastic', position: [offset, hY / 2 + 0.35, -wZ / 2 - 0.21] }));
-  g.add(createRobloxPart('Block', { name: 'DoorJambR', size: [0.46, hY + 0.4, 0.42], color: frameCol, material: 'SmoothPlastic', position: [offset, hY / 2 + 0.35, wZ / 2 + 0.21] }));
+  g.add(createRobloxPart('Block', { name: 'DoorTop', size: [0.46, 0.42, wZ + 0.84], color: frameCol, material: 'Wood', position: [offset, hY + 0.56, 0] }));
+  g.add(createRobloxPart('Block', { name: 'DoorJambL', size: [0.46, hY + 0.4, 0.42], color: frameCol, material: 'Wood', position: [offset, hY / 2 + 0.35, -wZ / 2 - 0.21] }));
+  g.add(createRobloxPart('Block', { name: 'DoorJambR', size: [0.46, hY + 0.4, 0.42], color: frameCol, material: 'Wood', position: [offset, hY / 2 + 0.35, wZ / 2 + 0.21] }));
   // Handle knob
-  g.add(createRobloxPart('Block', { name: 'Handle', size: [0.22, 0.28, 0.22], color: '#C9B472', material: 'Metal', position: [offset + sideSign * 0.12, hY * 0.48 + 0.35, wZ * 0.34] }));
+  g.add(createRobloxPart('Block', { name: 'Handle', size: [0.22, 0.28, 0.22], color: '#D4B95A', material: 'Metal', position: [offset + sideSign * 0.12, hY * 0.48 + 0.35, wZ * 0.34] }));
 
   parent.add(g);
 }
 
 // Horizontal storey belt courses, base plinth & roof cornice parapet so buildings never look like bare slabs
-function addBuildingTrim(parent, w, d, h, floors = 2, trimColor = '#615B54') {
+function addBuildingTrim(parent, w, d, h, floors = 2, trimColor = '#6B645C') {
   // Base plinth
-  parent.add(createRobloxPart('Block', { name: 'BasePlinth', size: [w + 0.5, 1.1, d + 0.5], color: '#58534E', material: 'SmoothPlastic', position: [0, 0.55, 0] }));
+  parent.add(createRobloxPart('Block', { name: 'BasePlinth', size: [w + 0.5, 1.1, d + 0.5], color: '#6E6962', material: 'Concrete', position: [0, 0.55, 0] }));
   // Roof parapet cornice
-  parent.add(createRobloxPart('Block', { name: 'RoofTrim', size: [w + 0.9, 0.9, d + 0.9], color: trimColor, material: 'SmoothPlastic', position: [0, h + 0.35, 0] }));
+  parent.add(createRobloxPart('Block', { name: 'RoofTrim', size: [w + 0.9, 0.9, d + 0.9], color: trimColor, material: 'Concrete', position: [0, h + 0.35, 0] }));
   // Storey belt courses
   for (let f = 1; f < floors; f++) {
     const sy = (h / floors) * f;
-    parent.add(createRobloxPart('Block', { name: `StoreyLine_${f}`, size: [w + 0.6, 0.55, d + 0.6], color: trimColor, material: 'SmoothPlastic', position: [0, sy, 0] }));
+    parent.add(createRobloxPart('Block', { name: `StoreyLine_${f}`, size: [w + 0.6, 0.55, d + 0.6], color: trimColor, material: 'Concrete', position: [0, sy, 0] }));
   }
 }
 
@@ -196,28 +196,28 @@ export function buildStoryStreet() {
   const swW = 11;
   const len = 214;
 
-  // Main road + T-junctions at both ends (matte dark grey, catches warm lamp pools cleanly)
-  street.add(createRobloxPart('Block', { name: 'Road_Main', size: [roadW, 0.3, len], color: '#45464C', material: 'SmoothPlastic', position: [0, 0.0, 0] }));
-  street.add(createRobloxPart('Block', { name: 'Road_TJunc_Far', size: [120, 0.3, roadW], color: '#45464C', material: 'SmoothPlastic', position: [0, 0.0, -len / 2 - roadW / 2 + 1] }));
-  street.add(createRobloxPart('Block', { name: 'Road_TJunc_Near', size: [120, 0.3, roadW], color: '#45464C', material: 'SmoothPlastic', position: [0, 0.0, len / 2 + roadW / 2 - 1] }));
+  // Main road + T-junctions at both ends (textured asphalt)
+  street.add(createRobloxPart('Block', { name: 'Road_Main', size: [roadW, 0.3, len], color: '#4B4E56', material: 'Asphalt', position: [0, 0.0, 0] }));
+  street.add(createRobloxPart('Block', { name: 'Road_TJunc_Far', size: [120, 0.3, roadW], color: '#4B4E56', material: 'Asphalt', position: [0, 0.0, -len / 2 - roadW / 2 + 1] }));
+  street.add(createRobloxPart('Block', { name: 'Road_TJunc_Near', size: [120, 0.3, roadW], color: '#4B4E56', material: 'Asphalt', position: [0, 0.0, len / 2 + roadW / 2 - 1] }));
 
   // Subtle dashed centre line
   for (let z = -88; z <= 88; z += 18) {
-    street.add(createRobloxPart('Block', { name: `Dash_${z}`, size: [0.6, 0.04, 6.5], color: '#CFCFC8', material: 'SmoothPlastic', position: [0, 0.17, z] }));
+    street.add(createRobloxPart('Block', { name: `Dash_${z}`, size: [0.6, 0.04, 6.5], color: '#E8E4C8', material: 'Concrete', position: [0, 0.17, z] }));
   }
 
   // Sidewalks with raised curb strips (both sides)
   const swLeftX = -roadW / 2 - swW / 2;
   const swRightX = roadW / 2 + swW / 2;
-  street.add(createRobloxPart('Block', { name: 'Sidewalk_Left', size: [swW, 0.5, len], color: '#94928D', material: 'SmoothPlastic', position: [swLeftX, 0.05, 0] }));
-  street.add(createRobloxPart('Block', { name: 'Sidewalk_Right', size: [swW, 0.5, len], color: '#94928D', material: 'SmoothPlastic', position: [swRightX, 0.05, 0] }));
-  street.add(createRobloxPart('Block', { name: 'Curb_Left', size: [0.6, 0.56, len], color: '#A6A49E', material: 'SmoothPlastic', position: [-roadW / 2 - 0.3, 0.08, 0] }));
-  street.add(createRobloxPart('Block', { name: 'Curb_Right', size: [0.6, 0.56, len], color: '#A6A49E', material: 'SmoothPlastic', position: [roadW / 2 + 0.3, 0.08, 0] }));
+  street.add(createRobloxPart('Block', { name: 'Sidewalk_Left', size: [swW, 0.5, len], color: '#B4B1AA', material: 'Concrete', position: [swLeftX, 0.05, 0] }));
+  street.add(createRobloxPart('Block', { name: 'Sidewalk_Right', size: [swW, 0.5, len], color: '#B4B1AA', material: 'Concrete', position: [swRightX, 0.05, 0] }));
+  street.add(createRobloxPart('Block', { name: 'Curb_Left', size: [0.6, 0.56, len], color: '#C6C3BB', material: 'Concrete', position: [-roadW / 2 - 0.3, 0.08, 0] }));
+  street.add(createRobloxPart('Block', { name: 'Curb_Right', size: [0.6, 0.56, len], color: '#C6C3BB', material: 'Concrete', position: [roadW / 2 + 0.3, 0.08, 0] }));
 
   // Zebra crossing: EXACTLY 8 white bars at far end
   for (let i = 0; i < 8; i++) {
     const x = -roadW / 2 + 3.2 + i * 5.2;
-    street.add(createRobloxPart('Block', { name: `ZebraBar_${i + 1}`, size: [3.2, 0.06, 8.0], color: '#F0F0EB', material: 'SmoothPlastic', position: [x, 0.18, -len / 2 + 14] }));
+    street.add(createRobloxPart('Block', { name: `ZebraBar_${i + 1}`, size: [3.2, 0.06, 8.0], color: '#F0F0EB', material: 'Concrete', position: [x, 0.18, -len / 2 + 14] }));
   }
 
   // --- LEFT SIDE (facing +X onto road) ---
@@ -230,9 +230,9 @@ export function buildStoryStreet() {
     g.name = 'CornerShop';
     g.position.set(leftEdgeX - w / 2, 0.25, 18);
     g.userData = { isRobloxObject: true, className: 'Model' };
-    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#8F8173', material: 'SmoothPlastic', position: [0, h / 2, 0] }));
-    addBuildingTrim(g, w, d, h, 2, '#63594F');
-    addFramedDoor(g, 'ShopDoor', 3.8, 5.5, '#4674B8', w / 2 + 0.05, 0, 1);
+    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#C8A88A', material: 'Brick', position: [0, h / 2, 0] }));
+    addBuildingTrim(g, w, d, h, 2, '#6E6459');
+    addFramedDoor(g, 'ShopDoor', 3.8, 5.5, '#3E72C4', w / 2 + 0.05, 0, 1);
     [-8.8, 8.8].forEach((pz, i) => {
       addFramedWindow(g, `ShopPane_${i + 1}`, 6.4, 6.2, w / 2 + 0.06, 4.9, pz, 1);
     });
@@ -242,7 +242,7 @@ export function buildStoryStreet() {
     [-8.0, 0, 8.0].forEach((pz, i) => {
       addFramedWindow(g, `ShopUpperWin_${i + 1}`, 4.4, 4.2, w / 2 + 0.06, 15.8, pz, 1);
     });
-    g.add(signPlate('SHOP', '#4674B8', '#F0F0EB', [10.5, 2.7, 0.5], [w / 2 + 0.55, 11.4, 0], Math.PI / 2));
+    g.add(signPlate('SHOP', '#3E72C4', '#F8FAFC', [10.5, 2.7, 0.5], [w / 2 + 0.55, 11.4, 0], Math.PI / 2));
     street.add(g);
   }
 
@@ -253,8 +253,8 @@ export function buildStoryStreet() {
     g.name = 'RowHouse';
     g.position.set(leftEdgeX - w / 2, 0.25, -16);
     g.userData = { isRobloxObject: true, className: 'Model' };
-    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#7D6F63', material: 'SmoothPlastic', position: [0, h / 2, 0] }));
-    addBuildingTrim(g, w, d, h, 2, '#5A5047');
+    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#B56652', material: 'Brick', position: [0, h / 2, 0] }));
+    addBuildingTrim(g, w, d, h, 2, '#6A5F55');
     addFramedDoor(g, 'RowDoor', 3.6, 5.5, '#9E463F', w / 2 + 0.05, -6.5, 1);
     [[-5.5, 14.5], [5.5, 14.5], [0.2, 5.2], [7.2, 5.2]].forEach(([wz, wy], i) => {
       addFramedWindow(g, `Window_${i + 1}`, 4.4, 4.6, w / 2 + 0.06, wy, wz, 1);
@@ -269,11 +269,11 @@ export function buildStoryStreet() {
     g.name = 'EmptyLot';
     g.position.set(leftEdgeX - w / 2, 0.25, -45);
     g.userData = { isRobloxObject: true, className: 'Model' };
-    g.add(createRobloxPart('Block', { name: 'Ground', size: [w, 0.2, d], color: '#6E6659', material: 'SmoothPlastic', position: [0, 0.1, 0] }));
-    g.add(createRobloxPart('Block', { name: 'BackBrickWall', size: [0.8, 1.2 * M, d], color: '#734233', material: 'SmoothPlastic', position: [-w / 2 + 0.4, 0.6 * M, 0] }));
-    g.add(createRobloxPart('Block', { name: 'WallCap', size: [1.05, 0.35, d + 0.2], color: '#8A847A', material: 'SmoothPlastic', position: [-w / 2 + 0.4, 1.2 * M + 0.17, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Ground', size: [w, 0.2, d], color: '#5A8C4A', material: 'Grass', position: [0, 0.1, 0] }));
+    g.add(createRobloxPart('Block', { name: 'BackBrickWall', size: [0.8, 1.2 * M, d], color: '#9E543E', material: 'Brick', position: [-w / 2 + 0.4, 0.6 * M, 0] }));
+    g.add(createRobloxPart('Block', { name: 'WallCap', size: [1.05, 0.35, d + 0.2], color: '#A8A29A', material: 'Concrete', position: [-w / 2 + 0.4, 1.2 * M + 0.17, 0] }));
     for (let i = 0; i < 6; i++) {
-      g.add(createRobloxPart('Block', { name: `WeedCard_${i + 1}`, size: [0.12, 1.6, 1.3], color: '#5A754E', material: 'SmoothPlastic', position: [-2 + (i % 3) * 3.5, 0.9, -6 + Math.floor(i / 3) * 10] }));
+      g.add(createRobloxPart('Block', { name: `WeedCard_${i + 1}`, size: [0.12, 1.6, 1.3], color: '#4E7D3F', material: 'Grass', position: [-2 + (i % 3) * 3.5, 0.9, -6 + Math.floor(i / 3) * 10] }));
     }
     street.add(g);
   }
@@ -285,14 +285,14 @@ export function buildStoryStreet() {
     g.name = 'PitchedHouse';
     g.position.set(leftEdgeX - w / 2, 0.25, -80);
     g.userData = { isRobloxObject: true, className: 'Model' };
-    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#948678', material: 'SmoothPlastic', position: [0, h / 2, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#D4B896', material: 'Wood', position: [0, h / 2, 0] }));
     addBuildingTrim(g, w, d, h, 2, '#6A5F55');
-    addFramedDoor(g, 'HouseDoor', 3.8, 5.5, '#4B7A58', w / 2 + 0.05, 0, 1);
+    addFramedDoor(g, 'HouseDoor', 3.8, 5.5, '#3E8255', w / 2 + 0.05, 0, 1);
     const halfW = w / 2 + 0.8;
     const slopeH = Math.tan(Math.PI / 6) * halfW;
-    const roofFront = createRobloxPart('Wedge', { name: 'Roof_Front_30deg', size: [d + 1.6, slopeH, halfW], color: '#5E5349', material: 'SmoothPlastic', position: [halfW / 2, h + slopeH / 2 + 0.2, 0] });
+    const roofFront = createRobloxPart('Wedge', { name: 'Roof_Front_30deg', size: [d + 1.6, slopeH, halfW], color: '#6E4C3E', material: 'Wood', position: [halfW / 2, h + slopeH / 2 + 0.2, 0] });
     roofFront.rotation.y = Math.PI / 2;
-    const roofBack = createRobloxPart('Wedge', { name: 'Roof_Back_30deg', size: [d + 1.6, slopeH, halfW], color: '#5E5349', material: 'SmoothPlastic', position: [-halfW / 2, h + slopeH / 2 + 0.2, 0] });
+    const roofBack = createRobloxPart('Wedge', { name: 'Roof_Back_30deg', size: [d + 1.6, slopeH, halfW], color: '#6E4C3E', material: 'Wood', position: [-halfW / 2, h + slopeH / 2 + 0.2, 0] });
     roofBack.rotation.y = -Math.PI / 2;
     g.add(roofFront, roofBack);
     [-9.2, 9.2].forEach((wz, i) => {
@@ -305,40 +305,40 @@ export function buildStoryStreet() {
   // --- RIGHT SIDE (facing -X onto road) ---
   const rightEdgeX = roadW / 2 + swW;
 
-  // 5. Grocery: 10x7m, awning, framed storefront glass, parapet, MARKET sign (accent: green #548C62)
+  // 5. Grocery: 10x7m, awning, framed storefront glass, parapet, MARKET sign (accent: green #4A9E5D)
   {
     const w = 7 * M, d = 10 * M, h = 4.2 * M;
     const g = new THREE.Group();
     g.name = 'Grocery';
     g.position.set(rightEdgeX + w / 2, 0.25, 24);
     g.userData = { isRobloxObject: true, className: 'Model' };
-    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#877B6F', material: 'SmoothPlastic', position: [0, h / 2, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#C2B7A8', material: 'Concrete', position: [0, h / 2, 0] }));
     addBuildingTrim(g, w, d, h, 1, '#5E554D');
     const awnD = 1.5 * M;
-    g.add(createRobloxPart('Block', { name: 'Awning_Accent', size: [awnD, 0.75, d - 2], color: '#548C62', material: 'SmoothPlastic', position: [-w / 2 - awnD / 2, 9.2, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Awning_Accent', size: [awnD, 0.75, d - 2], color: '#4A9E5D', material: 'Fabric', position: [-w / 2 - awnD / 2, 9.2, 0] }));
     addFramedWindow(g, 'GroceryGlass', 14.0, 6.2, -w / 2 - 0.06, 4.6, -2.5, -1);
-    addFramedDoor(g, 'GroceryDoor', 4.0, 5.5, '#548C62', -w / 2 - 0.05, 9.0, -1);
-    g.add(signPlate('MARKET', '#548C62', '#F0F0EB', [12.5, 2.7, 0.5], [-w / 2 - 0.55, 12.6, 0], -Math.PI / 2));
+    addFramedDoor(g, 'GroceryDoor', 4.0, 5.5, '#4A9E5D', -w / 2 - 0.05, 9.0, -1);
+    g.add(signPlate('MARKET', '#4A9E5D', '#F8FAFC', [12.5, 2.7, 0.5], [-w / 2 - 0.55, 12.6, 0], -Math.PI / 2));
     street.add(g);
   }
 
   // 6. Three parked cars: 4.2x1.9m, nose to tail
-  const carColors = ['#4B688A', '#8C524B', '#5E7561'];
+  const carColors = ['#3B73B8', '#C0443B', '#4A8C58'];
   for (let i = 0; i < 3; i++) {
     const cz = -12 - i * (4.2 * M + 5 * M * 0.45);
     street.add(makeCar(roadW / 2 - 4.4, cz, carColors[i], i + 1));
   }
 
-  // 7. Apartment block: 3 floors, storey belt courses, 12 framed windows, framed door (accent: amber #B57B42)
+  // 7. Apartment block: 3 floors, storey belt courses, 12 framed windows, framed door (accent: amber #C4823E)
   {
     const w = 8 * M, d = 12 * M, h = 9 * M;
     const g = new THREE.Group();
     g.name = 'ApartmentBlock';
     g.position.set(rightEdgeX + w / 2, 0.25, -72);
     g.userData = { isRobloxObject: true, className: 'Model' };
-    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#787169', material: 'SmoothPlastic', position: [0, h / 2, 0] }));
-    addBuildingTrim(g, w, d, h, 3, '#544F4A');
-    addFramedDoor(g, 'AptDoor', 4.2, 5.5, '#B57B42', -w / 2 - 0.05, 0, -1);
+    g.add(createRobloxPart('Block', { name: 'Body', size: [w, h, d], color: '#9E8D7F', material: 'Brick', position: [0, h / 2, 0] }));
+    addBuildingTrim(g, w, d, h, 3, '#5E5852');
+    addFramedDoor(g, 'AptDoor', 4.2, 5.5, '#C4823E', -w / 2 - 0.05, 0, -1);
     for (let fl = 0; fl < 3; fl++) {
       for (let col = 0; col < 4; col++) {
         const wy = 6.2 + fl * 10.6;
@@ -360,11 +360,11 @@ export function buildStoryStreet() {
     g.position.set(rightEdgeX - 4.0, 0.25, 58);
     g.userData = { isRobloxObject: true, className: 'Model' };
     const bw = 1.5 * M, bd = 3 * M;
-    g.add(createRobloxPart('Block', { name: 'Roof_Accent', size: [bw, 0.45, bd], color: '#4674B8', material: 'SmoothPlastic', position: [0, 8.2, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Roof_Accent', size: [bw, 0.45, bd], color: '#3E72C4', material: 'Metal', position: [0, 8.2, 0] }));
     g.add(createRobloxPart('Block', { name: 'BackGlass', size: [0.25, 7.6, bd - 0.5], color: '#9CB8D4', material: 'Glass', transparency: 0.65, position: [bw / 2 - 0.2, 4.0, 0] }));
     g.add(createRobloxPart('Block', { name: 'Post_1', size: [0.35, 8.0, 0.35], color: '#4A4D52', material: 'Metal', position: [bw / 2 - 0.2, 4.0, -bd / 2 + 0.3] }));
     g.add(createRobloxPart('Block', { name: 'Post_2', size: [0.35, 8.0, 0.35], color: '#4A4D52', material: 'Metal', position: [bw / 2 - 0.2, 4.0, bd / 2 - 0.3] }));
-    g.add(createRobloxPart('Block', { name: 'Seat', size: [1.3, 0.35, bd - 2.2], color: '#8A7E70', material: 'SmoothPlastic', position: [bw / 2 - 1.1, 1.6, 0] }));
+    g.add(createRobloxPart('Block', { name: 'Seat', size: [1.3, 0.35, bd - 2.2], color: '#9E7B56', material: 'Wood', position: [bw / 2 - 1.1, 1.6, 0] }));
     street.add(g);
   }
 
@@ -376,9 +376,9 @@ export function buildStoryStreet() {
     const lx = isLeft ? -roadW / 2 - 1.5 : roadW / 2 + 1.5;
     street.add(makeLamp(lx, lz, isLeft ? Math.PI / 2 : -Math.PI / 2, i + 1));
   }
-  // 4 manholes (matte steel grey)
+  // 4 manholes (textured metal)
   [-60, -18, 22, 66].forEach((mz, i) => {
-    street.add(createRobloxPart('Cylinder', { name: `Manhole_${i + 1}`, size: [3.2, 0.08, 3.2], color: '#52555E', material: 'SmoothPlastic', position: [i % 2 === 0 ? -6 : 6, 0.16, mz] }));
+    street.add(createRobloxPart('Cylinder', { name: `Manhole_${i + 1}`, size: [3.2, 0.08, 3.2], color: '#585D66', material: 'Metal', position: [i % 2 === 0 ? -6 : 6, 0.16, mz] }));
   });
   // 2 hydrants
   street.add(makeHydrant(-roadW / 2 - 2.0, 38, 1));
@@ -396,8 +396,8 @@ export function buildStoryStreet() {
     b.name = 'StreetBench_1';
     b.position.set(-roadW / 2 - 6.0, 0.25, 2);
     b.userData = { isRobloxObject: true, className: 'Model' };
-    b.add(createRobloxPart('Block', { name: 'Seat', size: [1.8, 0.35, 6.0], color: '#8A6B4F', material: 'SmoothPlastic', position: [0, 1.5, 0] }));
-    b.add(createRobloxPart('Block', { name: 'Back', size: [0.3, 1.5, 6.0], color: '#785D45', material: 'SmoothPlastic', position: [-0.8, 2.3, 0] }));
+    b.add(createRobloxPart('Block', { name: 'Seat', size: [1.8, 0.35, 6.0], color: '#9E744C', material: 'Wood', position: [0, 1.5, 0] }));
+    b.add(createRobloxPart('Block', { name: 'Back', size: [0.3, 1.5, 6.0], color: '#8A6440', material: 'Wood', position: [-0.8, 2.3, 0] }));
     b.add(createRobloxPart('Block', { name: 'Leg_1', size: [1.6, 1.5, 0.35], color: '#383A40', material: 'Metal', position: [0, 0.75, -2.4] }));
     b.add(createRobloxPart('Block', { name: 'Leg_2', size: [1.6, 1.5, 0.35], color: '#383A40', material: 'Metal', position: [0, 0.75, 2.4] }));
     street.add(b);
