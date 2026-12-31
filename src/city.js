@@ -42,7 +42,7 @@ function buildTrafficLight(x, z, rotY = 0) {
   g.userData = { isRobloxObject: true, className: 'Model' };
 
   const pole = createRobloxPart('Cylinder', { name: 'Pole', size: [0.6, 11, 0.6], color: '#222222', material: 'Metal', position: [0, 5.5, 0] });
-  const box = createRobloxPart('Block', { name: 'Housing', size: [1.4, 3.6, 1.2], color: '#1A1A1A', material: 'SmoothPlastic', position: [0, 9.5, 0.8] });
+  const box = createRobloxPart('Block', { name: 'Housing', size: [1.4, 3.6, 1.2], color: '#1A1A1A', material: 'Metal', position: [0, 9.5, 0.8] });
   const red = createRobloxPart('Sphere', { name: 'Red', size: [0.7, 0.7, 0.4], color: '#FF0000', material: 'Neon', position: [0, 10.5, 1.35] });
   const yellow = createRobloxPart('Sphere', { name: 'Yellow', size: [0.7, 0.7, 0.4], color: '#FFCC00', material: 'Neon', position: [0, 9.5, 1.35] });
   const green = createRobloxPart('Sphere', { name: 'Green', size: [0.7, 0.7, 0.4], color: '#00FF44', material: 'Neon', position: [0, 8.5, 1.35] });
@@ -56,14 +56,14 @@ function buildBloxBurgers(x, z) {
   g.position.set(x, 0.4, z);
   g.userData = { isRobloxObject: true, className: 'Model' };
 
-  const base = createRobloxPart('Block', { name: 'Foundation', size: [22, 1, 16], color: '#A3A2A5', position: [0, 0.5, 0] });
-  const backWall = createRobloxPart('Block', { name: 'BackWall', size: [22, 10, 1], color: '#F5CD30', material: 'SmoothPlastic', position: [0, 6, -7.5] });
-  const leftWall = createRobloxPart('Block', { name: 'LeftWall', size: [1, 10, 16], color: '#C4281C', material: 'SmoothPlastic', position: [-10.5, 6, 0] });
-  const rightWall = createRobloxPart('Block', { name: 'RightWall', size: [1, 10, 16], color: '#C4281C', material: 'SmoothPlastic', position: [10.5, 6, 0] });
-  const roof = createRobloxPart('Block', { name: 'Roof', size: [23, 1.5, 17], color: '#C4281C', material: 'Plastic', position: [0, 11.75, 0] });
+  const base = createRobloxPart('Block', { name: 'Foundation', size: [22, 1, 16], color: '#A3A2A5', material: 'Concrete', position: [0, 0.5, 0] });
+  const backWall = createRobloxPart('Block', { name: 'BackWall', size: [22, 10, 1], color: '#F5CD30', material: 'Brick', position: [0, 6, -7.5] });
+  const leftWall = createRobloxPart('Block', { name: 'LeftWall', size: [1, 10, 16], color: '#C4281C', material: 'Brick', position: [-10.5, 6, 0] });
+  const rightWall = createRobloxPart('Block', { name: 'RightWall', size: [1, 10, 16], color: '#C4281C', material: 'Brick', position: [10.5, 6, 0] });
+  const roof = createRobloxPart('Block', { name: 'Roof', size: [23, 1.5, 17], color: '#C4281C', material: 'RoofTile', position: [0, 11.75, 0] });
   const glass = createRobloxPart('Block', { name: 'GlassFront', size: [14, 7, 0.4], color: '#93C5FD', material: 'Glass', position: [-2.5, 4.5, 7.6] });
   const door = createRobloxPart('Block', { name: 'Door', size: [4, 7, 0.6], color: '#3B82F6', material: 'Glass', position: [7, 4.5, 7.6] });
-  const counter = createRobloxPart('Block', { name: 'Counter', size: [14, 2.5, 2], color: '#F8F8F8', material: 'SmoothPlastic', position: [-2, 2.25, -2] });
+  const counter = createRobloxPart('Block', { name: 'Counter', size: [14, 2.5, 2], color: '#F8F8F8', material: 'Concrete', position: [-2, 2.25, -2] });
   const sign = createSignPart('BLOX BURGERS', '#C4281C', '#F5CD30', [14, 3, 0.6], [0, 14, 8.2]);
 
   g.add(base, backWall, leftWall, rightWall, roof, glass, door, counter, sign);
@@ -76,7 +76,7 @@ function buildBankTower(x, z) {
   g.position.set(x, 0.4, z);
   g.userData = { isRobloxObject: true, className: 'Model' };
 
-  const body = createRobloxPart('Block', { name: 'TowerBody', size: [20, 26, 18], color: '#E2E8F0', material: 'SmoothPlastic', position: [0, 13, 0] });
+  const body = createRobloxPart('Block', { name: 'TowerBody', size: [20, 26, 18], color: '#E2E8F0', material: 'Concrete', position: [0, 13, 0] });
   const trim = createRobloxPart('Block', { name: 'RoofTrim', size: [21, 1.5, 19], color: '#F5CD30', material: 'Metal', position: [0, 26.5, 0] });
   const entrance = createRobloxPart('Block', { name: 'EntranceGlass', size: [8, 7, 1], color: '#38BDF8', material: 'Glass', position: [0, 3.5, 9.1] });
   const sign = createSignPart('ROBLOX BANK', '#1E293B', '#F5CD30', [14, 3, 0.6], [0, 23, 9.3]);
@@ -104,8 +104,8 @@ function buildPoliceStation(x, z) {
   g.position.set(x, 0.4, z);
   g.userData = { isRobloxObject: true, className: 'Model' };
 
-  const body = createRobloxPart('Block', { name: 'Building', size: [20, 12, 16], color: '#F8FAFC', material: 'SmoothPlastic', position: [0, 6, 0] });
-  const stripe = createRobloxPart('Block', { name: 'BlueStripe', size: [20.4, 2, 16.4], color: '#0D69AC', material: 'SmoothPlastic', position: [0, 10, 0] });
+  const body = createRobloxPart('Block', { name: 'Building', size: [20, 12, 16], color: '#F8FAFC', material: 'Brick', position: [0, 6, 0] });
+  const stripe = createRobloxPart('Block', { name: 'BlueStripe', size: [20.4, 2, 16.4], color: '#0D69AC', material: 'Concrete', position: [0, 10, 0] });
   const door = createRobloxPart('Block', { name: 'Door', size: [5, 6.5, 0.5], color: '#38BDF8', material: 'Glass', position: [0, 3.25, 8.1] });
   const sign = createSignPart('POLICE', '#0D69AC', '#FFFFFF', [10, 2.5, 0.6], [0, 13.5, 7.5]);
   const sirenBlue = createRobloxPart('Block', { name: 'SirenBlue', size: [1.5, 1, 1.5], color: '#0066FF', material: 'Neon', position: [-2, 12.5, 6] });
@@ -121,9 +121,9 @@ function buildFountain(x, z) {
   g.position.set(x, 0.4, z);
   g.userData = { isRobloxObject: true, className: 'Model' };
 
-  const rim = createRobloxPart('Cylinder', { name: 'Basin', size: [10, 1.5, 10], color: '#CBD5E1', material: 'SmoothPlastic', position: [0, 0.75, 0] });
+  const rim = createRobloxPart('Cylinder', { name: 'Basin', size: [10, 1.5, 10], color: '#CBD5E1', material: 'Concrete', position: [0, 0.75, 0] });
   const water = createRobloxPart('Cylinder', { name: 'Water', size: [8.8, 1.2, 8.8], color: '#00A2FF', material: 'Glass', position: [0, 1.0, 0] });
-  const pillar = createRobloxPart('Cylinder', { name: 'Pillar', size: [2, 5, 2], color: '#E2E8F0', material: 'SmoothPlastic', position: [0, 2.5, 0] });
+  const pillar = createRobloxPart('Cylinder', { name: 'Pillar', size: [2, 5, 2], color: '#E2E8F0', material: 'Concrete', position: [0, 2.5, 0] });
   const glow = createRobloxPart('Sphere', { name: 'WaterOrb', size: [2.2, 2.2, 2.2], color: '#00FFFF', material: 'Neon', position: [0, 5.5, 0] });
   g.add(rim, water, pillar, glow);
   return g;
@@ -135,15 +135,15 @@ export function buildPremadeCity() {
   city.userData = { isRobloxObject: true, className: 'Model', isSceneKit: true };
 
   // Roads (North-South & East-West avenues)
-  const roadNS = createRobloxPart('Block', { name: 'Road_NS', size: [16, 0.2, 160], color: '#2B2D30', material: 'SmoothPlastic', position: [0, 0.1, 0] });
-  const roadEW = createRobloxPart('Block', { name: 'Road_EW', size: [160, 0.2, 16], color: '#2B2D30', material: 'SmoothPlastic', position: [0, 0.11, 0] });
+  const roadNS = createRobloxPart('Block', { name: 'Road_NS', size: [16, 0.2, 160], color: '#3F434A', material: 'Asphalt', position: [0, 0.1, 0] });
+  const roadEW = createRobloxPart('Block', { name: 'Road_EW', size: [160, 0.2, 16], color: '#3F434A', material: 'Asphalt', position: [0, 0.11, 0] });
   city.add(roadNS, roadEW);
 
   // Dashed lane lines
   for (let i = -72; i <= 72; i += 12) {
     if (Math.abs(i) < 12) continue;
-    city.add(createRobloxPart('Block', { name: `LineNS_${i}`, size: [0.5, 0.05, 5], color: '#F8F8F8', material: 'SmoothPlastic', position: [0, 0.23, i] }));
-    city.add(createRobloxPart('Block', { name: `LineEW_${i}`, size: [5, 0.05, 0.5], color: '#F8F8F8', material: 'SmoothPlastic', position: [i, 0.23, 0] }));
+    city.add(createRobloxPart('Block', { name: `LineNS_${i}`, size: [0.5, 0.05, 5], color: '#F2EFE2', material: 'Concrete', position: [0, 0.23, i] }));
+    city.add(createRobloxPart('Block', { name: `LineEW_${i}`, size: [5, 0.05, 0.5], color: '#F2EFE2', material: 'Concrete', position: [i, 0.23, 0] }));
   }
 
   // 4 Quadrant City Sidewalk Blocks
@@ -154,7 +154,7 @@ export function buildPremadeCity() {
     { name: 'Sidewalk_SE', x: 44, z: 44 }
   ];
   quads.forEach((q) => {
-    city.add(createRobloxPart('Block', { name: q.name, size: [70, 0.4, 70], color: '#9CA3AF', material: 'Plastic', position: [q.x, 0.2, q.z] }));
+    city.add(createRobloxPart('Block', { name: q.name, size: [70, 0.4, 70], color: '#B4B7BD', material: 'Concrete', position: [q.x, 0.2, q.z] }));
   });
 
   // Buildings in each quadrant

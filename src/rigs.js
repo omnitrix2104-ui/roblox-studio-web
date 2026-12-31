@@ -559,13 +559,16 @@ export function createR6Rig(presetKey = 'Noob', position = [0, 0, 0]) {
   makeArmPivot('RightArm', 1.5, preset.rightArm);
 
   // Legs: parented to Torso at hip pivots (±0.5, -1.0, 0) -> world y=2.0
-  const legTex = preset.clothing === 'bacon' ? createJeansLegTexture(preset.leftLeg) : null;
   const makeLegPivot = (name, x, color) => {
     const pivot = new THREE.Group();
     pivot.position.set(x, -1.0, 0);
     pivot.name = name;
     pivot.userData = { isRobloxLimb: true, parentRig: rig, className: 'Part', brickColor: color, materialType: 'SmoothPlastic' };
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 1), makeLimbMat(color, legTex));
+    const legTex = presetKey !== 'Dummy' ? createJeansLegTexture(color) : null;
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 2, 1),
+      legTex ? makeLimbMat('#ffffff', legTex) : makeLimbMat(color)
+    );
     mesh.position.set(0, -1.0, 0);
     mesh.castShadow = true;
     mesh.receiveShadow = true;

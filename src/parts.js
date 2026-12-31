@@ -29,6 +29,19 @@ function createWedgeGeometry() {
      0.5, -0.5, -0.5,   0.5,  0.5, -0.5,   0.5, -0.5,  0.5
   ]);
   geo.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+  const uvs = new Float32Array([
+    // Bottom face (x, z)
+    0, 0, 1, 0, 1, 1,  0, 0, 1, 1, 0, 1,
+    // Back face (x, y)
+    0, 0, 0, 1, 1, 1,  0, 0, 1, 1, 1, 0,
+    // Sloped top/front face (x, s)
+    0, 1, 0, 0, 1, 0,  0, 1, 1, 0, 1, 1,
+    // Left triangle (z, y)
+    0, 0, 1, 0, 0, 1,
+    // Right triangle (z, y)
+    0, 0, 0, 1, 1, 0
+  ]);
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.computeVertexNormals();
   return geo;
 }
@@ -56,7 +69,7 @@ function createCornerWedgeGeometry() {
 export const MATERIAL_TYPES = [
   'Plastic', 'SmoothPlastic', 'Neon', 'Metal', 'Glass',
   'Wood', 'Concrete', 'Brick', 'Fabric', 'Grass', 'Sand',
-  'Ice', 'Forcefield', 'Mirror', 'Asphalt'
+  'Ice', 'Forcefield', 'Mirror', 'Asphalt', 'RoofTile'
 ];
 
 export const MATERIAL_DEFAULTS = {
@@ -74,7 +87,26 @@ export const MATERIAL_DEFAULTS = {
   Ice: { roughness: 0.12, metalness: 0.05 },
   Forcefield: { roughness: 0.2, metalness: 0.0 },
   Mirror: { roughness: 0.02, metalness: 1.0 },
-  Asphalt: { roughness: 0.92, metalness: 0.0 }
+  Asphalt: { roughness: 0.92, metalness: 0.0 },
+  RoofTile: { roughness: 0.78, metalness: 0.0 }
+};
+
+// Real-world tile dimensions in studs (1 stud = 0.28 m):
+// Brick: 4 bricks wide x 0.20 m = 0.80 m / 0.28 = 2.86 studs per tile
+// Concrete: 2 floor tiles wide x 0.30 m = 0.60 m / 0.28 = 2.14 studs per tile
+// RoofTile: 4 shingles wide x 0.20 m = 0.80 m / 0.28 = 2.86 studs per tile
+export const MATERIAL_TILE_STUDS = {
+  Plastic: 1.0,
+  Brick: 2.86,
+  Concrete: 2.14,
+  RoofTile: 2.86,
+  Wood: 3.5,
+  Metal: 3.0,
+  Grass: 3.5,
+  Sand: 4.0,
+  Fabric: 1.8,
+  Asphalt: 6.0,
+  Ice: 3.5
 };
 
 const _matTileCache = new Map();
@@ -282,6 +314,35 @@ function getMaterialTilePair(kind) {
       ctx.fillStyle = x % 16 === 0 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)';
       ctx.fillRect(x, 0, 4, sz);
     }
+  } else if (kind === 'RoofTile') {
+    ctx.fillStyle = '#B8B8B8';
+    ctx.fillRect(0, 0, sz, sz);
+    btx.fillStyle = '#383838';
+    btx.fillRect(0, 0, sz, sz);
+    const rows = 6;
+    const cols = 4;
+    const rh = sz / rows;
+    const cw = sz / cols;
+    for (let r = 0; r < rows; r++) {
+      const off = (r % 2) * (cw * 0.5);
+      for (let col = -1; col <= cols; col++) {
+        const x = col * cw + off;
+        const y = r * rh;
+        const v = Math.round(218 + (rnd() - 0.5) * 34);
+        ctx.fillStyle = `rgb(${v},${Math.round(v * 0.96)},${Math.round(v * 0.94)})`;
+        ctx.fillRect(x + 2, y + 1, cw - 4, rh - 4);
+        // Overlapping lower shadow lip for crisp shingle depth
+        ctx.fillStyle = 'rgba(0,0,0,0.36)';
+        ctx.fillRect(x + 1, y + rh - 4, cw - 2, 4);
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillRect(x + 2, y + 1, cw - 4, 3);
+        const bv = Math.round(175 + (rnd() - 0.5) * 30);
+        btx.fillStyle = `rgb(${bv},${bv},${bv})`;
+        btx.fillRect(x + 2, y + 1, cw - 4, rh - 4);
+        btx.fillStyle = '#181818';
+        btx.fillRect(x + 1, y + rh - 4, cw - 2, 4);
+      }
+    }
   } else if (kind === 'Ice') {
     ctx.fillStyle = '#E8F5FF';
     ctx.fillRect(0, 0, sz, sz);
@@ -310,6 +371,62 @@ function getMaterialTilePair(kind) {
   const pair = { map, bumpMap };
   _matTileCache.set(kind, pair);
   return pair;
+}
+
+export function applyWorldScaleUVs(geometry, shape, size, materialType) {
+  const uv = geometry?.attributes?.uv;
+  if (!uv) return;
+  const tileStuds = MATERIAL_TILE_STUDS[materialType] || 2.86;
+  const sx = Math.max(0.05, Math.abs(size?.[0] ?? 1));
+  const sy = Math.max(0.05, Math.abs(size?.[1] ?? 1));
+  const sz = Math.max(0.05, Math.abs(size?.[2] ?? 1));
+  const alignWood = materialType === 'Wood';
+
+  if (shape === 'Block' && uv.count === 24) {
+    // Three.js BoxGeometry face order: +X, -X, +Y, -Y, +Z, -Z
+    const dims = [
+      [sz, sy], [sz, sy], // +X, -X
+      [sx, sz], [sx, sz], // +Y, -Y
+      [sx, sy], [sx, sy]  // +Z, -Z
+    ];
+    for (let f = 0; f < 6; f++) {
+      const [w, h] = dims[f];
+      const uScale = w / tileStuds;
+      const vScale = h / tileStuds;
+      const base = f * 4;
+      // Rotate wood grain 90° when face is taller than wide so grain ALWAYS runs along the board's length
+      if (alignWood && h > w * 1.15) {
+        uv.setXY(base + 0, 0, vScale);
+        uv.setXY(base + 1, 0, 0);
+        uv.setXY(base + 2, uScale, vScale);
+        uv.setXY(base + 3, uScale, 0);
+      } else {
+        uv.setXY(base + 0, 0, vScale);
+        uv.setXY(base + 1, uScale, vScale);
+        uv.setXY(base + 2, 0, 0);
+        uv.setXY(base + 3, uScale, 0);
+      }
+    }
+    uv.needsUpdate = true;
+  } else if (shape === 'Wedge' && uv.count >= 18) {
+    const slopeLen = Math.hypot(sy, sz);
+    const scaleTri = (startIdx, count, uS, vS) => {
+      for (let i = startIdx; i < startIdx + count; i++) {
+        uv.setXY(i, uv.getX(i) * uS, uv.getY(i) * vS);
+      }
+    };
+    scaleTri(0, 6, sx / tileStuds, sz / tileStuds);          // bottom
+    scaleTri(6, 6, sx / tileStuds, sy / tileStuds);          // back
+    scaleTri(12, 6, sx / tileStuds, slopeLen / tileStuds);   // sloped roof face
+    scaleTri(18, 6, sz / tileStuds, sy / tileStuds);         // side triangles
+    uv.needsUpdate = true;
+  } else if (shape === 'Cylinder') {
+    const circ = Math.PI * Math.max(sx, sz);
+    for (let i = 0; i < uv.count; i++) {
+      uv.setXY(i, (uv.getX(i) * circ) / tileStuds, (uv.getY(i) * sy) / tileStuds);
+    }
+    uv.needsUpdate = true;
+  }
 }
 
 export function createRobloxMaterial(colorHex = '#A3A2A5', materialType = 'Plastic', transparency = 0, studRepeat = [2, 2]) {
@@ -342,7 +459,7 @@ export function createRobloxMaterial(colorHex = '#A3A2A5', materialType = 'Plast
   if (materialType === 'Ice') {
     const pair = getMaterialTilePair('Ice');
     const map = pair.map.clone();
-    map.repeat.set(Math.max(1, Math.round(studRepeat[0] / 4)), Math.max(1, Math.round(studRepeat[1] / 4)));
+    map.repeat.set(1, 1);
     map.needsUpdate = true;
     return new THREE.MeshPhysicalMaterial({
       color,
@@ -407,22 +524,20 @@ export function createRobloxMaterial(colorHex = '#A3A2A5', materialType = 'Plast
     });
   }
 
-  if (['Wood', 'Concrete', 'Brick', 'Fabric', 'Grass', 'Sand', 'Metal', 'Asphalt'].includes(materialType)) {
+  if (['Wood', 'Concrete', 'Brick', 'Fabric', 'Grass', 'Sand', 'Metal', 'Asphalt', 'RoofTile'].includes(materialType)) {
     const md = MATERIAL_DEFAULTS[materialType] || { roughness: 0.7, metalness: 0.0 };
     const pair = getMaterialTilePair(materialType);
-    const rx = Math.max(1, Math.round(studRepeat[0] / (materialType === 'Asphalt' ? 8 : 4)));
-    const ry = Math.max(1, Math.round(studRepeat[1] / (materialType === 'Asphalt' ? 8 : 4)));
     const map = pair.map.clone();
-    map.repeat.set(rx, ry);
+    map.repeat.set(1, 1);
     map.needsUpdate = true;
     const bumpMap = pair.bumpMap.clone();
-    bumpMap.repeat.set(rx, ry);
+    bumpMap.repeat.set(1, 1);
     bumpMap.needsUpdate = true;
     return new THREE.MeshStandardMaterial({
       color,
       map,
       bumpMap,
-      bumpScale: materialType === 'Brick' ? 0.14 : materialType === 'Asphalt' ? 0.08 : materialType === 'Wood' ? 0.07 : 0.05,
+      bumpScale: materialType === 'Brick' ? 0.14 : materialType === 'RoofTile' ? 0.12 : materialType === 'Asphalt' ? 0.08 : materialType === 'Wood' ? 0.07 : 0.05,
       roughness: md.roughness,
       metalness: md.metalness,
       transparent,
@@ -440,8 +555,8 @@ export function createRobloxMaterial(colorHex = '#A3A2A5', materialType = 'Plast
     });
   }
 
-  // Default: Classic Roblox Plastic with stud texture
-  const studTex = createStudTexture(studRepeat[0], studRepeat[1], false);
+  // Default: Classic Roblox Plastic with stud texture (1 stud per repeat via applyWorldScaleUVs)
+  const studTex = createStudTexture(1, 1, false);
   return new THREE.MeshStandardMaterial({
     color,
     map: studTex,
@@ -473,6 +588,8 @@ export function createRobloxPart(shape = 'Block', options = {}) {
   } else {
     geometry = new THREE.BoxGeometry(1, 1, 1);
   }
+
+  applyWorldScaleUVs(geometry, shape, size, materialType);
 
   const mat = createRobloxMaterial(color, materialType, transparency, [Math.max(1, size[0]), Math.max(1, size[2])]);
   const mesh = new THREE.Mesh(geometry, mat);

@@ -7,7 +7,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { BRICK_COLORS, FACE_TYPES, drawFaceOnCanvas, createStudTexture, createTextBubbleTexture, createSpawnDecalTexture, createSignTexture } from './textures.js';
-import { createRobloxPart, createRobloxMaterial, createTextBubble, MATERIAL_TYPES, MATERIAL_DEFAULTS } from './parts.js';
+import { createRobloxPart, createRobloxMaterial, createTextBubble, applyWorldScaleUVs, MATERIAL_TYPES, MATERIAL_DEFAULTS } from './parts.js';
 import {
   createR6Rig,
   applyR6PresetAnimation,
@@ -828,7 +828,30 @@ function serializeObjectNode(obj) {
   return base;
 }
 
-function deserializeObjectNode(it) {
+function inferLegacyMaterial(name, parentName, currentMat) {
+  const mat = currentMat || 'Plastic';
+  if (mat !== 'SmoothPlastic' && mat !== 'Plastic') return mat;
+  const full = `${parentName || ''} ${name || ''}`.toLowerCase();
+
+  // Keep intentionally smooth/plastic items untouched
+  if (/chalkboard|whiteboard|bulb|screen|glow|neon|obby|burger|drink|soda|cup|pizza|candy|toy|ball|sphere|head|torso|arm|leg|hand/.test(full)) {
+    return mat;
+  }
+  if (/asphalt|road|street|driveway|tire|tyre|wheel/.test(full)) return 'Asphalt';
+  if (/roof|shingle/.test(full)) return 'RoofTile';
+  if (/brick|chimney/.test(full)) return 'Brick';
+  if (/leaf|leaves|foliage|bush|hedge|grass|lawn|turf/.test(full)) return 'Grass';
+  if (/sand|beach|dune/.test(full)) return 'Sand';
+  if (/mattress|pillow|blanket|sofa|couch|cushion|seat|curtain|rug|carpet|fabric|cloth/.test(full)) return 'Fabric';
+  if (/locker|metal|steel|iron|pipe|pole|post|lamp|traffic|car|bonnet|hood|boot|bumper|handle|rail|hinge|faucet|sink/.test(full)) return 'Metal';
+  if (/sidewalk|curb|kerb|pavement|foundation|slab|stair|step|spawn|lane|stripe|fountain|basin|pillar|bank|concrete|plaza|patio|porch|walkway/.test(full)) return 'Concrete';
+  if (/trunk|bark|wood|door|desk|table|chair|shelf|shelves|cabinet|dresser|crate|plank|fence|ladder|bench|counter|frame|sill|bed/.test(full)) return 'Wood';
+  if (/classroom|police|school/.test(full) && /wall/.test(full)) return 'Concrete';
+  if (/house|home|building|shop|store|burgers|wall/.test(full)) return 'Brick';
+  return mat;
+}
+
+function deserializeObjectNode(it, parentName = '') {
   let obj;
   if (it.isR6Rig) {
     obj = createR6Rig(it.rigPreset || 'Noob', it.position || [0, 0, 0]);
@@ -893,24 +916,28 @@ function deserializeObjectNode(it) {
     obj.position.set(...(it.position || [0, 0, 0]));
     obj.userData = { isRobloxObject: true, className: 'Model', isSceneKit: !!it.isSceneKit };
     it.children.forEach((childData) => {
-      const childObj = deserializeObjectNode(childData);
+      const childObj = deserializeObjectNode(childData, obj.name);
       if (childObj) obj.add(childObj);
     });
   } else {
+    const hasCustomTex = Boolean(it.texture?.dataUrl);
+    const savedMat = it.materialType || 'Plastic';
+    const effectiveMat = hasCustomTex ? savedMat : inferLegacyMaterial(it.name, parentName, savedMat);
+    const matUpgraded = effectiveMat !== savedMat;
     obj = createRobloxPart(it.shape || 'Block', {
       name: it.name,
       size: it.scale || [4, 1, 2],
       color: it.brickColor || '#A3A2A5',
-      material: it.materialType || 'Plastic',
+      material: effectiveMat,
       transparency: it.transparency ?? 0,
       position: it.position || [0, 0.5, 0],
       pivot: Array.isArray(it.pivot) ? it.pivot : [0, 0, 0]
     });
-    if (it.roughness !== undefined && it.roughness !== null) {
+    if (!matUpgraded && it.roughness !== undefined && it.roughness !== null) {
       obj.userData.roughness = Math.max(0, Math.min(1, Number(it.roughness)));
       if (obj.material) obj.material.roughness = obj.userData.roughness;
     }
-    if (it.metalness !== undefined && it.metalness !== null) {
+    if (!matUpgraded && it.metalness !== undefined && it.metalness !== null) {
       obj.userData.metalness = Math.max(0, Math.min(1, Number(it.metalness)));
       if (obj.material) obj.material.metalness = obj.userData.metalness;
     }
@@ -945,6 +972,7 @@ function deserializeObjectNode(it) {
       const topPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), decalMat);
       topPlane.rotation.x = -Math.PI / 2;
       topPlane.position.y = 0.505;
+      topPlane.receiveShadow = true;
       obj.add(topPlane);
       obj.userData.className = 'SpawnLocation';
     }
@@ -958,7 +986,7 @@ function deserializeObjectNode(it) {
     }
     if (Array.isArray(it.children)) {
       it.children.forEach((childData) => {
-        const childObj = deserializeObjectNode(childData);
+        const childObj = deserializeObjectNode(childData, obj.name);
         if (childObj) {
           childObj.userData.isAttachedProp = true;
           obj.add(childObj);
@@ -2555,6 +2583,14 @@ function applyMaterialUpdate(obj) {
   if (obj.userData.roughness !== undefined && mat.roughness !== undefined) mat.roughness = obj.userData.roughness;
   if (obj.userData.metalness !== undefined && mat.metalness !== undefined) mat.metalness = obj.userData.metalness;
   obj.material = mat;
+  if (obj.geometry && !obj.userData.texture?.dataUrl) {
+    applyWorldScaleUVs(
+      obj.geometry,
+      obj.userData.shape || 'Block',
+      [Math.max(0.01, obj.scale.x), Math.max(0.01, obj.scale.y), Math.max(0.01, obj.scale.z)],
+      matType
+    );
+  }
   if (obj.userData.texture?.dataUrl || obj.userData.normalMap?.dataUrl || obj.userData.roughnessMap?.dataUrl) {
     applyPartMaps(obj);
   }

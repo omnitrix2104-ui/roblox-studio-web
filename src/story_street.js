@@ -290,9 +290,9 @@ export function buildStoryStreet() {
     addFramedDoor(g, 'HouseDoor', 3.8, 5.5, '#3E8255', w / 2 + 0.05, 0, 1);
     const halfW = w / 2 + 0.8;
     const slopeH = Math.tan(Math.PI / 6) * halfW;
-    const roofFront = createRobloxPart('Wedge', { name: 'Roof_Front_30deg', size: [d + 1.6, slopeH, halfW], color: '#6E4C3E', material: 'Wood', position: [halfW / 2, h + slopeH / 2 + 0.2, 0] });
+    const roofFront = createRobloxPart('Wedge', { name: 'Roof_Front_30deg', size: [d + 1.6, slopeH, halfW], color: '#8A483B', material: 'RoofTile', position: [halfW / 2, h + slopeH / 2 + 0.2, 0] });
     roofFront.rotation.y = Math.PI / 2;
-    const roofBack = createRobloxPart('Wedge', { name: 'Roof_Back_30deg', size: [d + 1.6, slopeH, halfW], color: '#6E4C3E', material: 'Wood', position: [-halfW / 2, h + slopeH / 2 + 0.2, 0] });
+    const roofBack = createRobloxPart('Wedge', { name: 'Roof_Back_30deg', size: [d + 1.6, slopeH, halfW], color: '#8A483B', material: 'RoofTile', position: [-halfW / 2, h + slopeH / 2 + 0.2, 0] });
     roofBack.rotation.y = -Math.PI / 2;
     g.add(roofFront, roofBack);
     [-9.2, 9.2].forEach((wz, i) => {
