@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roblox Studio Web — World &amp; Shorts Animator</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='6' width='20' height='20' rx='4' transform='rotate(12 16 16)' fill='%2300a2ff' stroke='%2366ccff' stroke-width='2'/%3E%3C/svg%3E" />
+  <script type="module" crossorigin src="./assets/index-G6j9aKCc.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-8qqBBE8l.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Top Studio Title & Ribbon -->
+    <header class="studio-header">
+      <div class="title-bar">
+        <div class="title-left">
+          <div class="studio-logo"></div>
+          <span class="title-text">Roblox Studio Web — Shorts Creator Place1</span>
+          <span class="badge-stud">1 Unit = 1 Stud</span>
+          <span id="rec-format-badge" class="badge-rec-spec" title="Native fixed-step export specification">1080×1920 · 30fps · MP4</span>
+        </div>
+        <div class="title-actions">
+          <button id="btn-undo" class="top-pill" title="Undo (Ctrl+Z)" disabled>↶ Undo</button>
+          <button id="btn-redo" class="top-pill" title="Redo (Ctrl+Y)" disabled>↷ Redo</button>
+          <button id="btn-export-json" class="top-pill" title="Save Place JSON (includes scene, keyframes, shots, audio, captions)">Save Place</button>
+          <button id="btn-import-json" class="top-pill" title="Load Place JSON">Load Place</button>
+          <input id="file-import-json" type="file" accept=".json" style="display:none" />
+          <button id="btn-shorts-mode" class="top-pill shorts-toggle" title="Toggle 9:16 YouTube Shorts Frame">
+            📱 9:16 Shorts Frame
+          </button>
+          <button id="btn-record-video" class="top-pill record-btn" title="Fixed-step 1080×1920 @ 30fps export with audio &amp; captions">
+            ⏺ Record Video
+          </button>
+          <button id="btn-save-again" class="top-pill hidden" title="Download the last exported video again">
+            Save Again
+          </button>
+        </div>
+      </div>
+
+      <!-- Ribbon Tabs -->
+      <div class="ribbon-tabs">
+        <button class="ribbon-tab active" data-tab="home">HOME</button>
+        <button class="ribbon-tab" data-tab="model">MODEL</button>
+        <button class="ribbon-tab" data-tab="animator">ANIMATOR</button>
+        <button class="ribbon-tab" data-tab="lighting">VIEW &amp; LIGHTING</button>
+      </div>
+
+      <!-- Ribbon Toolbar -->
+      <div class="ribbon-bar" id="ribbon-home">
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="tool-btn active" data-tool="select" title="Select (Q)">
+              <span class="icon">↖</span><span>Select</span>
+            </button>
+            <button class="tool-btn" data-tool="move" title="Move (W)">
+              <span class="icon">✛</span><span>Move</span>
+            </button>
+            <button class="tool-btn" data-tool="scale" title="Scale (R)">
+              <span class="icon">⤢</span><span>Scale</span>
+            </button>
+            <button class="tool-btn" data-tool="rotate" title="Rotate (E)">
+              <span class="icon">↻</span><span>Rotate</span>
+            </button>
+          </div>
+          <div class="group-label">Tools</div>
+        </div>
+
+        <div class="ribbon-divider"></div>
+
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" id="btn-add-block" title="Insert Block Part (4x1x2 Studs)">
+              <span class="icon">⬛</span><span>Part</span>
+            </button>
+            <button class="action-btn" id="btn-add-sphere" title="Insert Sphere (4x4x4 Studs)">
+              <span class="icon">⚪</span><span>Sphere</span>
+            </button>
+            <button class="action-btn" id="btn-add-wedge" title="Insert Wedge (4x2x4 Studs)">
+              <span class="icon">◢</span><span>Wedge</span>
+            </button>
+            <button class="action-btn" id="btn-add-cylinder" title="Insert Cylinder (2x4x2 Studs)">
+              <span class="icon">⬭</span><span>Cylinder</span>
+            </button>
+            <button class="action-btn" id="btn-add-cornerwedge" title="Insert CornerWedge (2x2x2 Studs)">
+              <span class="icon">🔺</span><span>Corner</span>
+            </button>
+          </div>
+          <div class="group-label">Insert Part (Exact Studs)</div>
+        </div>
+
+        <div class="ribbon-divider"></div>
+
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" id="btn-add-noob" title="Spawn Classic R6 Noob (5 Studs tall)">
+              <span class="icon">🧑</span><span>Noob R6</span>
+            </button>
+            <button class="action-btn" id="btn-add-dummy" title="Spawn Grey R6 Dummy (5 Studs tall)">
+              <span class="icon">🤖</span><span>Dummy R6</span>
+            </button>
+            <button class="action-btn" id="btn-add-bubble" title="Spawn Floating Speech Bubble / Tag">
+              <span class="icon">💬</span><span>Text Tag</span>
+            </button>
+          </div>
+          <div class="group-label">Characters &amp; UI</div>
+        </div>
+
+        <div class="ribbon-divider"></div>
+
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" id="btn-duplicate" title="Duplicate (Ctrl+D)">
+              <span class="icon">⧉</span><span>Duplicate</span>
+            </button>
+            <button class="action-btn danger" id="btn-delete" title="Delete (Del)">
+              <span class="icon">🗑</span><span>Delete</span>
+            </button>
+            <label class="snap-control" title="Stud Snap Increment">
+              <span>Stud Snap</span>
+              <select id="select-snap">
+                <option value="1" selected>1 Stud</option>
+                <option value="0.5">0.5 Stud</option>
+                <option value="0.2">0.2 Stud</option>
+                <option value="0.05">0.05 Stud</option>
+                <option value="0">Off</option>
+              </select>
+            </label>
+          </div>
+          <div class="group-label">Edit &amp; Grid</div>
+        </div>
+
+        <div class="ribbon-divider"></div>
+
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="play-btn" id="btn-play-anim" title="Play / Pause Animation Timeline">
+              <span class="icon">▶</span><span>Play</span>
+            </button>
+            <button class="action-btn accent" id="btn-cam-from-here" title="Mount camera on selected character's Head (or selected part) facing forward">
+              <span class="icon">👁</span><span>Camera From Here</span>
+            </button>
+            <button class="action-btn" id="btn-reset-cam" title="Detach mounted camera &amp; return to normal view">
+              <span class="icon">🎥</span><span>Reset Cam</span>
+            </button>
+          </div>
+          <div class="group-label">Playback &amp; Camera</div>
+        </div>
+      </div>
+
+      <!-- MODEL TAB -->
+      <div class="ribbon-bar hidden" id="ribbon-model">
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn accent" id="btn-load-city"><span>🏙️ Premade City</span></button>
+            <button class="action-btn accent" id="btn-load-story-street"><span>🏘 Story Street</span></button>
+            <button class="action-btn" data-preset="obby-stage"><span>🏁 Obby Stage</span></button>
+            <button class="action-btn" data-preset="kill-brick"><span>🟥 Kill Brick</span></button>
+            <button class="action-btn" data-preset="spawn-pad"><span>🌀 SpawnLocation</span></button>
+            <button class="action-btn" data-preset="stairs"><span>🪜 Stud Stairs</span></button>
+            <button class="action-btn" data-preset="house-prop"><span>🏠 Mini House</span></button>
+            <button class="action-btn" data-preset="tree-prop"><span>🌳 Classic Tree</span></button>
+            <button class="action-btn" data-preset="car-prop"><span>🚗 Blocky Car</span></button>
+          </div>
+          <div class="group-label">Trending Shorts Kits &amp; Sets</div>
+        </div>
+        <div class="ribbon-divider"></div>
+        <div class="ribbon-group">
+          <div class="ribbon-buttons" style="gap:6px;align-items:center">
+            <label class="tl-inline-label" title="Crowd count (2 to 40)">Count <input type="number" id="crowd-count-input" class="tl-num-input" min="2" max="40" step="1" value="10" style="width:46px" /></label>
+            <label class="tl-inline-label" title="Scatter radius in studs (2 to 40)">Radius <input type="number" id="crowd-radius-input" class="tl-num-input" min="2" max="40" step="1" value="10" style="width:46px" /></label>
+            <label class="tl-inline-label" title="Deterministic PRNG seed">Seed <input type="number" id="crowd-seed-input" class="tl-num-input" step="1" value="1" style="width:46px" /></label>
+            <button class="action-btn accent" id="btn-crowd-scatter"><span>👥 Scatter</span></button>
+          </div>
+          <div class="group-label">Crowd</div>
+        </div>
+      </div>
+
+      <!-- ANIMATOR TAB -->
+      <div class="ribbon-bar hidden" id="ribbon-animator">
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" data-rig-anim="idle"><span>🧍 Idle</span></button>
+            <button class="action-btn" data-rig-anim="walk"><span>🚶 Walk</span></button>
+            <button class="action-btn" data-rig-anim="run"><span>🏃 Run</span></button>
+            <button class="action-btn" data-rig-anim="hold"><span>✋ Hold</span></button>
+            <button class="action-btn" data-rig-anim="jump"><span>🦘 Jump</span></button>
+            <button class="action-btn" data-rig-anim="wave"><span>👋 Wave</span></button>
+            <button class="action-btn" data-rig-anim="dance"><span>🕺 Dance</span></button>
+            <button class="action-btn" data-rig-anim="ragdoll"><span>💥 Fall</span></button>
+          </div>
+          <div class="group-label">R6 Rig Animation Presets (Select a Rig)</div>
+        </div>
+        <div class="ribbon-divider"></div>
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn accent" id="btn-add-keyframe"><span>◆ Add Keyframe</span></button>
+            <label class="snap-control" title="Easing curve for new / selected keyframe">
+              <span>Easing</span>
+              <select id="ribbon-easing-select">
+                <option value="cut">Cut</option>
+                <option value="linear" selected>Linear</option>
+                <option value="ease-in">Ease In</option>
+                <option value="ease-out">Ease Out</option>
+                <option value="ease-in-out">Ease In-Out</option>
+                <option value="hold">Hold</option>
+              </select>
+            </label>
+            <button class="action-btn danger" id="btn-delete-keyframe" title="Delete selected keyframe"><span>🗑 Delete Key</span></button>
+            <button class="action-btn" id="btn-clear-keyframes" title="Clear all keyframes for selected object"><span>🧹 Clear Keys</span></button>
+            <span id="animator-limb-counter" class="badge-stud" style="align-self:center;margin-left:4px" title="Number of R6 limbs currently driven by the selected rig">Limbs: —</span>
+          </div>
+          <div class="group-label">Keyframe Timeline</div>
+        </div>
+      </div>
+
+      <!-- VIEW & LIGHTING TAB -->
+      <div class="ribbon-bar hidden" id="ribbon-lighting">
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn accent" id="btn-preset-day" title="Instant DAY preset (sun 2.2, 55°, practicals off)"><span>☀ DAY</span></button>
+            <button class="action-btn accent" id="btn-preset-night" title="Instant NIGHT preset (moon 0.5, 35°, practicals on)"><span>🌙 NIGHT</span></button>
+            <button class="action-btn" data-sky="sunset"><span>🌅 Sunset</span></button>
+            <button class="action-btn" data-sky="neon"><span>🌌 Neon Void</span></button>
+            <button class="action-btn" data-sky="overcast"><span>☁ Overcast</span></button>
+            <button class="action-btn" data-sky="dawn"><span>🌄 Dawn</span></button>
+            <button class="action-btn" data-sky="golden"><span>🌇 Golden Hr</span></button>
+            <button class="action-btn" data-sky="storm"><span>⛈ Storm</span></button>
+            <button class="action-btn" data-sky="foggy"><span>🌫 Foggy</span></button>
+            <button class="action-btn" data-sky="space"><span>🪐 Space</span></button>
+          </div>
+          <div class="group-label">One-Click Presets</div>
+        </div>
+        <div class="ribbon-divider"></div>
+        <div class="ribbon-group">
+          <div class="ribbon-buttons">
+            <button class="action-btn" id="btn-toggle-grid"><span># Stud Grid</span></button>
+            <button class="action-btn" data-cam="hero"><span>🎥 3/4 Hero</span></button>
+            <button class="action-btn" data-cam="closeup"><span>🤳 Close-Up</span></button>
+            <button class="action-btn" data-cam="low"><span>📐 Low Angle</span></button>
+            <button class="action-btn" data-cam="ots"><span>🗣 Over-Shoulder</span></button>
+            <button class="action-btn" data-cam="side"><span>➡ Side</span></button>
+            <button class="action-btn" data-cam="top"><span>⬇ Top-Down</span></button>
+            <button class="action-btn" data-cam="citywide"><span>🏙 City Wide</span></button>
+            <button class="action-btn" data-cam="dutch"><span>⚡ Action Tilt</span></button>
+          </div>
+          <div class="group-label">Shorts Camera Angles (Frames Selected Object)</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Autosave Recovery Banner -->
+    <div id="autosave-banner" class="autosave-banner hidden">
+      <span id="autosave-banner-text">Unsaved autosave found.</span>
+      <div class="autosave-banner-actions">
+        <button id="btn-autosave-restore" class="tl-btn accent mini">Restore</button>
+        <button id="btn-autosave-dismiss" class="tl-btn mini">Dismiss</button>
+      </div>
+    </div>
+
+    <!-- Replace vs Add Scene Kit Dialog -->
+    <div id="scene-replace-modal" class="scene-modal-backdrop hidden">
+      <div class="scene-modal">
+        <div class="scene-modal-title" id="scene-modal-title">Load Scene Kit</div>
+        <div class="scene-modal-desc" id="scene-modal-desc">Replace the current city/street set or add alongside it?</div>
+        <div class="scene-modal-actions">
+          <button id="btn-scene-replace" class="tl-btn accent">Replace Scene</button>
+          <button id="btn-scene-add" class="tl-btn">Add Alongside</button>
+          <button id="btn-scene-cancel" class="tl-btn">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Studio Workspace -->
+    <main class="studio-main">
+      <!-- Left: Toolbox -->
+      <aside class="panel panel-left">
+        <div class="panel-header">
+          <span>Toolbox</span>
+          <span class="panel-sub">Studio Assets</span>
+        </div>
+        <div class="panel-body toolbox-body">
+          <div class="toolbox-section">
+            <div class="section-title">Basic Shapes (Exact Studs)</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" id="tb-block"><span>⬛</span>Block<small>4×1×2</small></button>
+              <button class="tb-card" id="tb-sphere"><span>⚪</span>Sphere<small>4×4×4</small></button>
+              <button class="tb-card" id="tb-wedge"><span>◢</span>Wedge<small>4×2×4</small></button>
+              <button class="tb-card" id="tb-cylinder"><span>⬭</span>Cylinder<small>2×4×2</small></button>
+              <button class="tb-card" id="tb-cornerwedge"><span>🔺</span>CornerWedge<small>2×2×2</small></button>
+            </div>
+          </div>
+
+          <div class="toolbox-section">
+            <div class="section-title">R6 Characters — Cast (8)</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" id="tb-default"><span>🟧</span>Orange Tee<small>Short Hair</small></button>
+              <button class="tb-card" id="tb-noob"><span>🧑</span>Classic Noob<small>No Hair</small></button>
+              <button class="tb-card" id="tb-bacon"><span>🥓</span>Bacon Hair<small>Pal Hair</small></button>
+              <button class="tb-card" id="tb-dummy"><span>🤖</span>Grey Dummy<small>Neutral</small></button>
+              <button class="tb-card" id="tb-alex"><span>😎</span>Alex Hoodie<small>Swept Hair</small></button>
+              <button class="tb-card" id="tb-maya"><span>💚</span>Maya Mint<small>Ponytail</small></button>
+              <button class="tb-card" id="tb-coach"><span>🏀</span>Coach<small>Curly Hair</small></button>
+              <button class="tb-card" id="tb-luna"><span>💙</span>Luna Sky<small>Top Bun</small></button>
+              <button class="tb-card" id="tb-bubble"><span>💬</span>Text Bubble<small>Billboard</small></button>
+            </div>
+          </div>
+
+          <div class="toolbox-section">
+            <div class="section-title">Hair Accessories (Attach)</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" data-hair="bacon"><span>🥓</span>Pal Hair<small>Spiky</small></button>
+              <button class="tb-card" data-hair="short"><span>💇</span>Short<small>Classic</small></button>
+              <button class="tb-card" data-hair="swept"><span>🌬️</span>Swept<small>Layered</small></button>
+              <button class="tb-card" data-hair="curly"><span>🌀</span>Curly<small>Blocky</small></button>
+              <button class="tb-card" data-hair="ponytail"><span>🎀</span>Ponytail<small>Back</small></button>
+              <button class="tb-card" data-hair="bun"><span>⚪</span>Top Bun<small>Updo</small></button>
+              <button class="tb-card" data-hair="long"><span>👩</span>Long<small>Curtain</small></button>
+              <button class="tb-card" data-hair="none"><span>🚫</span>No Hair<small>Remove</small></button>
+            </div>
+          </div>
+
+          <div class="toolbox-section">
+            <div class="section-title">Sets &amp; Shorts Kits</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" id="tb-story-street"><span>🏘</span>Story Street<small>60m Set</small></button>
+              <button class="tb-card" id="tb-city"><span>🏙️</span>Premade City<small>Full Map</small></button>
+              <button class="tb-card" data-preset="obby-stage"><span>🏁</span>Obby Stage<small>12×1×12</small></button>
+              <button class="tb-card" data-preset="kill-brick"><span>🟥</span>Kill Brick<small>Neon</small></button>
+              <button class="tb-card" data-preset="spawn-pad"><span>🌀</span>SpawnPad<small>12×1×12</small></button>
+              <button class="tb-card" data-preset="stairs"><span>🪜</span>Stud Stairs<small>6 Steps</small></button>
+              <button class="tb-card" data-preset="house-prop"><span>🏠</span>Mini House<small>Storytime</small></button>
+              <button class="tb-card" data-preset="tree-prop"><span>🌳</span>Roblox Tree<small>Props</small></button>
+              <button class="tb-card" data-preset="car-prop"><span>🚗</span>Blocky Car<small>Vehicle</small></button>
+            </div>
+          </div>
+
+          <div class="toolbox-section">
+            <div class="section-title">Props (Boxes / Cyl / Wedge)</div>
+            <div class="toolbox-grid">
+              <button class="tb-card" data-preset="prop-door"><span>🚪</span>Door<small>Hinged 90°</small></button>
+              <button class="tb-card" data-preset="prop-door-handle"><span>🔑</span>Door Handle<small>Lever 45°</small></button>
+              <button class="tb-card" data-preset="prop-window"><span>🪟</span>Window<small>3×3</small></button>
+              <button class="tb-card" data-preset="prop-classroom-kit"><span>🏫</span>Classroom Kit<small>5 Props</small></button>
+              <button class="tb-card" data-preset="prop-school-desk"><span>🎒</span>School Desk<small>2×2.5×2</small></button>
+              <button class="tb-card" data-preset="prop-locker-bank"><span>🗄️</span>Locker Bank<small>3× Hinged</small></button>
+              <button class="tb-card" data-preset="prop-dresser"><span>🗃️</span>Dresser<small>3 Drawers</small></button>
+              <button class="tb-card" data-preset="prop-fridge"><span>🧊</span>Fridge<small>Split 4.5</small></button>
+              <button class="tb-card" data-preset="prop-shelf"><span>📚</span>Shelf<small>3×6×1</small></button>
+              <button class="tb-card" data-preset="prop-pillow"><span>🛌</span>Pillow<small>2.4×0.45</small></button>
+              <button class="tb-card" data-preset="prop-blanket"><span>🛏️</span>Blanket<small>Foot Drop</small></button>
+              <button class="tb-card" data-preset="prop-lamp"><span>💡</span>Lamp Post<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-bin"><span>🗑</span>Bin<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-bench"><span>🪑</span>Bench<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-hydrant"><span>🚒</span>Hydrant<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-parking-sign"><span>🅿</span>Park Sign<small>Street</small></button>
+              <button class="tb-card" data-preset="prop-bus-stop"><span>🚌</span>Bus Stop<small>Shelter</small></button>
+              <button class="tb-card" data-preset="prop-brick-wall"><span>🧱</span>Brick Wall<small>Flat</small></button>
+              <button class="tb-card" data-preset="prop-fence"><span>🪜</span>Fence<small>Wood</small></button>
+              <button class="tb-card" data-preset="prop-ladder"><span>🪜</span>Ladder<small>8 tall</small></button>
+              <button class="tb-card" data-preset="prop-table"><span>🍽</span>Table<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-chair"><span>💺</span>Chair<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-bed"><span>🛏</span>Bed<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-cabinet"><span>🗄</span>Cabinet<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-tv"><span>📺</span>TV<small>Interior</small></button>
+              <button class="tb-card" data-preset="prop-ceiling-lamp"><span>💡</span>Ceiling Lamp<small>3×1.2×3</small></button>
+              <button class="tb-card" data-preset="prop-table-lamp"><span>🪔</span>Table Lamp<small>1.2×2.2</small></button>
+              <button class="tb-card" data-preset="prop-rug"><span>🟥</span>Rug<small>8×0.08×6</small></button>
+              <button class="tb-card" data-preset="prop-curtains"><span>🪟</span>Curtains<small>6×5×0.25</small></button>
+              <button class="tb-card" data-preset="prop-sofa"><span>🛋</span>Sofa<small>7×2.6×3</small></button>
+              <button class="tb-card" data-preset="prop-counter"><span>🧱</span>Counter<small>8×3×2.2</small></button>
+              <button class="tb-card" data-preset="prop-phone"><span>📱</span>Phone<small>Handheld</small></button>
+              <button class="tb-card" data-preset="prop-backpack"><span>🎒</span>Backpack<small>Handheld</small></button>
+              <button class="tb-card" data-preset="prop-burger"><span>🍔</span>Burger<small>Handheld</small></button>
+              <button class="tb-card" data-preset="prop-drink"><span>🥤</span>Drink<small>Handheld</small></button>
+              <button class="tb-card" data-preset="prop-cash"><span>💵</span>Cash<small>Handheld</small></button>
+              <button class="tb-card" data-preset="prop-box"><span>📦</span>Crate<small>Box</small></button>
+              <button class="tb-card" data-preset="prop-barrel"><span>🛢</span>Barrel<small>Metal</small></button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center: 3D Viewport + Tabbed Studio Dock -->
+      <section class="viewport-column">
+        <div class="viewport-wrapper" id="viewport-wrapper">
+          <canvas id="studio-canvas"></canvas>
+
+          <!-- Single-word Caption Live Preview (Fixed Style: Big White Bold, Black Outline, 2/3 Down) -->
+          <div id="caption-preview-layer" class="caption-preview-layer">
+            <div id="caption-preview-box" class="caption-preview-box">
+              <span id="caption-preview-word" class="caption-preview-word"></span>
+            </div>
+          </div>
+
+          <!-- 9:16 YouTube Shorts Safe-Zone Overlay -->
+          <div id="shorts-overlay" class="shorts-overlay hidden">
+            <div class="shorts-frame" id="shorts-frame">
+              <div class="shorts-label">9:16 SHORTS CAMERA (1080×1920)</div>
+              <div class="shorts-safe-bottom">TikTok / Shorts UI Safe Zone</div>
+            </div>
+          </div>
+
+          <!-- Top-left Quick Camera Angles Bar -->
+          <div class="cam-quick-bar" id="cam-quick-bar">
+            <span class="cam-bar-title">📷 Angles:</span>
+            <button class="cam-pill active" data-cam="hero" title="3/4 Hero View (1)">Hero</button>
+            <button class="cam-pill" data-cam="closeup" title="Face Close-Up (2)">Close-Up</button>
+            <button class="cam-pill" data-cam="low" title="Dramatic Low Angle (3)">Low</button>
+            <button class="cam-pill" data-cam="ots" title="Over-The-Shoulder (4)">OTS</button>
+            <button class="cam-pill" data-cam="side" title="Side Profile (5)">Side</button>
+            <button class="cam-pill" data-cam="top" title="Top-Down Bird's Eye (6)">Top</button>
+            <button class="cam-pill" data-cam="citywide" title="Wide City Shot (7)">City Wide</button>
+            <button class="cam-pill" data-cam="dutch" title="Action Dutch Tilt (8)">Tilt</button>
+            <button class="cam-pill cam-pill-mount" id="btn-quick-cam-from-here" title="Mount camera on selected character's Head (or Part)">Cam From Here</button>
+            <label class="cam-fov-label" title="Camera Field of View">
+              FOV <input type="range" id="cam-fov-slider" min="30" max="95" value="60" />
+              <span id="cam-fov-val">60°</span>
+            </label>
+          </div>
+
+          <!-- Top-right Viewport HUD -->
+          <div class="viewport-hud">
+            <span id="hud-tool">Tool: Select</span>
+            <span id="hud-snap">Snap: 1 Stud</span>
+            <span id="hud-mount" class="hidden mount-indicator">Mounted</span>
+            <span id="hud-shot" class="hidden shot-indicator">Shot</span>
+            <span id="hud-rec" class="hidden rec-indicator">● REC 00:00</span>
+          </div>
+
+          <!-- Bottom-left Controls Hint -->
+          <div class="viewport-hint">
+            Right-Drag: Orbit · Middle-Drag: Pan · Scroll: Zoom · Click: Select · Q/W/E/R: Tools · Ctrl+Z: Undo · Space: Play
+          </div>
+        </div>
+
+        <!-- Bottom: Tabbed Timeline / Shots / Audio / Captions Dock -->
+        <div class="timeline-panel" id="studio-dock">
+          <div class="timeline-header">
+            <div class="timeline-controls">
+              <button id="tl-play" class="tl-btn">▶ Play</button>
+              <button id="tl-stop" class="tl-btn">⏹ Stop</button>
+              <label class="tl-loop">
+                <input type="checkbox" id="tl-loop-chk" checked /> Loop
+              </label>
+              <span id="tl-time-readout" class="tl-time">0.00s / 60.00s</span>
+              <label class="tl-duration-wrap" title="Timeline duration in seconds (up to 600s / 10 min)">
+                Len
+                <input type="number" id="tl-duration-input" class="tl-num-input" min="1" max="600" step="1" value="60" />s
+              </label>
+              <div class="tl-dur-presets">
+                <button class="dur-chip" data-dur="15">15s</button>
+                <button class="dur-chip" data-dur="30">30s</button>
+                <button class="dur-chip" data-dur="60">60s</button>
+                <button class="dur-chip" data-dur="180">3m</button>
+              </div>
+            </div>
+            <div class="dock-tabs">
+              <button class="dock-tab active" data-dock="timeline">Timeline</button>
+              <button class="dock-tab" data-dock="shots">Shots <span id="badge-shots" class="tab-count">0</span></button>
+              <button class="dock-tab" data-dock="lights">Lights <span id="badge-lights" class="tab-count">0</span></button>
+              <button class="dock-tab" data-dock="audio">Audio <span id="badge-audio" class="tab-count">0</span></button>
+              <button class="dock-tab" data-dock="captions">Captions <span id="badge-captions" class="tab-count">0</span></button>
+            </div>
+          </div>
+
+          <!-- Persistent Timeline Ruler & Scrubber (visible in EVERY dock tab) -->
+          <div class="persistent-ruler-bar" id="persistent-ruler-bar">
+            <div id="tl-ruler" class="tl-ruler"></div>
+            <input type="range" id="tl-scrubber" min="0" max="60" step="0.02" value="0" class="tl-scrubber" />
+          </div>
+
+          <!-- DOCK TAB: TIMELINE -->
+          <div class="dock-pane active" id="dock-timeline">
+            <div class="tl-subbar">
+              <div class="tl-subbar-left">
+                <button id="tl-add-key" class="tl-btn accent" title="Key selected object or limb (captures full R6 pose automatically)">◆ Keyframe</button>
+                <label class="tl-inline-label">
+                  Easing
+                  <select id="tl-easing-select" class="tl-select">
+                    <option value="cut">Cut</option>
+                    <option value="linear" selected>Linear</option>
+                    <option value="ease-in">Ease In</option>
+                    <option value="ease-out">Ease Out</option>
+                    <option value="ease-in-out">Ease In-Out</option>
+                    <option value="hold">Hold</option>
+                  </select>
+                </label>
+                <button id="tl-del-key" class="tl-btn danger" disabled title="Delete selected keyframe">🗑 Delete Key</button>
+                <label class="tl-loop" title="Cut between saved camera shots during playback">
+                  <input type="checkbox" id="tl-follow-shots-chk" checked /> Follow Shots
+                </label>
+                <label class="tl-loop" title="Chunkier 15 fps stepped playback &amp; export">
+                  <input type="checkbox" id="tl-stepped-15-chk" /> 15fps Step
+                </label>
+                <label class="tl-loop" title="Uncheck to export silent video-only MP4 (for adding narration later)">
+                  <input type="checkbox" id="rec-include-audio-chk" checked /> Export Audio
+                </label>
+                <button id="btn-foot-plant" class="tl-btn mini" title="Pin selected foot/leg at playhead (Foot IK)">📌 Plant</button>
+                <button id="btn-foot-release" class="tl-btn mini" title="Release pinned foot at playhead (Foot IK)">✕ Release</button>
+              </div>
+              <div class="timeline-info" id="tl-selected-info">
+                Select a Part or R6 Rig limb to keyframe
+              </div>
+            </div>
+
+            <div class="timeline-track-wrap">
+              <div id="tl-keyframes-bar" class="tl-keyframes-bar" title="Click a keyframe to select &amp; inspect it"></div>
+              <div id="tl-shots-strip" class="tl-shots-strip" title="Shot cuts lane"></div>
+            </div>
+
+            <div class="kf-inspector hidden" id="kf-inspector">
+              <span class="kf-insp-badge" id="kf-insp-label">Key @ 0.00s</span>
+              <label class="tl-inline-label">
+                Time
+                <input type="number" id="kf-insp-time" class="tl-num-input" min="0" step="0.05" />s
+              </label>
+              <label class="tl-inline-label">
+                Easing
+                <select id="kf-insp-easing" class="tl-select">
+                  <option value="cut">Cut</option>
+                  <option value="linear">Linear</option>
+                  <option value="ease-in">Ease In</option>
+                  <option value="ease-out">Ease Out</option>
+                  <option value="ease-in-out">Ease In-Out</option>
+                  <option value="hold">Hold</option>
+                </select>
+              </label>
+              <label class="tl-loop">
+                <input type="checkbox" id="kf-insp-visible" checked /> Visible
+              </label>
+              <label class="tl-inline-label hidden" id="kf-insp-anim-wrap">
+                Anim State
+                <select id="kf-insp-anim" class="tl-select">
+                  <option value="idle">Idle</option>
+                  <option value="walk">Walk</option>
+                  <option value="run">Run</option>
+                  <option value="hold">Hold</option>
+                  <option value="jump">Jump</option>
+                  <option value="wave">Wave</option>
+                  <option value="dance">Dance</option>
+                  <option value="ragdoll">Fall</option>
+                </select>
+              </label>
+              <button id="kf-insp-delete" class="tl-btn danger">🗑 Delete This Key</button>
+            </div>
+          </div>
+
+          <!-- DOCK TAB: SHOTS -->
+          <div class="dock-pane" id="dock-shots">
+            <div class="tl-subbar" style="flex-wrap:wrap;gap:4px 8px">
+              <div class="tl-subbar-left">
+                <input type="text" id="shot-new-name" class="tl-text-input" placeholder="Shot name (e.g. Wide Intro)" />
+                <button id="btn-save-shot" class="tl-btn accent">📷 Save Current Cam as Shot</button>
+                <label class="tl-loop">
+                  <input type="checkbox" id="shots-follow-chk" checked /> Auto-cut on Play
+                </label>
+              </div>
+              <div class="tl-subbar-left" style="flex-wrap:wrap;gap:4px">
+                <span class="tl-inline-label" title="Typed camera position (studs)">Pos
+                  <input type="number" id="shot-cam-px" class="tl-num-input" step="0.5" style="width:46px" placeholder="X" />
+                  <input type="number" id="shot-cam-py" class="tl-num-input" step="0.5" style="width:46px" placeholder="Y" />
+                  <input type="number" id="shot-cam-pz" class="tl-num-input" step="0.5" style="width:46px" placeholder="Z" />
+                </span>
+                <span class="tl-inline-label" title="Typed look-at target (studs)">Target
+                  <input type="number" id="shot-cam-tx" class="tl-num-input" step="0.5" style="width:46px" placeholder="X" />
+                  <input type="number" id="shot-cam-ty" class="tl-num-input" step="0.5" style="width:46px" placeholder="Y" />
+                  <input type="number" id="shot-cam-tz" class="tl-num-input" step="0.5" style="width:46px" placeholder="Z" />
+                </span>
+                <label class="tl-inline-label" title="Camera FOV (degrees)">FOV
+                  <input type="number" id="shot-cam-fov" class="tl-num-input" min="15" max="110" step="1" value="60" style="width:44px" />
+                </label>
+                <button type="button" id="btn-apply-typed-cam" class="tl-btn mini" title="Move camera to these exact coordinates">Apply</button>
+              </div>
+            </div>
+            <div id="shots-list" class="dock-list"></div>
+          </div>
+
+          <!-- DOCK TAB: LIGHTS (DAY/NIGHT Presets, Auto 0-24h, Per-Group/Per-Light, Single Events) -->
+          <div class="dock-pane" id="dock-lights">
+            <div class="tl-subbar">
+              <div class="tl-subbar-left">
+                <button id="dock-btn-day" class="tl-btn accent">☀ DAY</button>
+                <button id="dock-btn-night" class="tl-btn accent">🌙 NIGHT</button>
+                <label class="tl-inline-label" title="0-24h Auto Mode: practicals trigger ON when sun drops below 4°">
+                  Auto
+                  <input type="range" id="light-hour-slider" min="0" max="24" step="0.25" value="13" class="mini-range" style="width:95px" />
+                  <span id="light-hour-readout" class="tl-time" style="min-width:130px">13:00 · DAY (55°)</span>
+                </label>
+              </div>
+              <div class="tl-subbar-left">
+                <button id="btn-add-light-key" class="tl-btn mini accent" title="Add time-of-day lighting keyframe at playhead">◆ + Light Key</button>
+                <button id="btn-rescan-lights" class="tl-btn mini">↻ Scan Fixtures</button>
+              </div>
+            </div>
+            <div class="tl-subbar" style="flex-wrap:wrap;gap:6px 10px;padding:4px 8px">
+              <label class="tl-inline-label" title="Exposure EV (-4 to +4)">
+                EV
+                <input type="number" id="light-exposure-ev" class="tl-num-input" min="-4" max="4" step="0.1" value="0" style="width:52px" />
+              </label>
+              <label class="tl-inline-label" title="Tone Mapping">
+                TM
+                <select id="render-tone-mapping" class="tl-select" style="width:78px">
+                  <option value="Auto">Auto</option>
+                  <option value="ACES" selected>ACES</option>
+                  <option value="AgX">AgX</option>
+                  <option value="Neutral">Neutral</option>
+                  <option value="None">None</option>
+                </select>
+              </label>
+              <label class="tl-inline-label" title="Ambient Intensity (0 to 2; 1 day, 0.35 night)">
+                Amb
+                <input type="number" id="light-ambient-intensity" class="tl-num-input" min="0" max="2" step="0.05" value="1" style="width:52px" />
+                <input type="color" id="light-ambient-color" value="#1A2340" title="Night Ambient Colour" style="width:22px;height:18px;padding:0;border:none;background:none;cursor:pointer" />
+              </label>
+              <label class="tl-inline-label" title="Moon Intensity (0 to 2, opposite sun angle)">
+                Moon
+                <input type="number" id="light-moon-intensity" class="tl-num-input" min="0" max="2" step="0.05" value="0.15" style="width:52px" />
+              </label>
+              <label class="tl-inline-label" title="Linear Fog Density (0=off, clear day 0.02)">
+                Fog
+                <input type="number" id="light-fog-density" class="tl-num-input" min="0" max="1" step="0.01" value="0.02" style="width:52px" />
+                <input type="color" id="light-fog-color" value="#8cb8eb" title="Fog Colour (defaults to sky at current hour)" style="width:22px;height:18px;padding:0;border:none;background:none;cursor:pointer" />
+              </label>
+              <label class="tl-inline-label" title="Linear Fog Start (10 to 250 studs)">
+                Start
+                <input type="number" id="light-fog-start" class="tl-num-input" min="10" max="250" step="5" value="120" style="width:52px" />
+              </label>
+              <label class="tl-inline-label" title="Linear Fog End (40 to 500 studs)">
+                End
+                <input type="number" id="light-fog-end" class="tl-num-input" min="40" max="500" step="5" value="420" style="width:54px" />
+              </label>
+              <label class="tl-inline-label" title="Viewport Preview Buffer Resolution (export stays 1080x1920)">
+                Render Resolution
+                <select id="render-resolution-select" class="tl-select" style="width:74px">
+                  <option value="Auto" selected>Auto</option>
+                  <option value="720">720</option>
+                  <option value="1080">1080</option>
+                  <option value="1440">1440</option>
+                  <option value="2160">2160</option>
+                </select>
+              </label>
+            </div>
+            <div class="tl-subbar" id="lighting-render-groups" style="flex-wrap:wrap;gap:6px 10px;padding:4px 8px">
+              <span style="font-weight:700;font-size:10px;color:#93c5fd">Shadows</span>
+              <label class="tl-inline-label" title="Shadow Map Quality">
+                Quality
+                <select id="shadow-quality-select" class="tl-select" style="width:66px">
+                  <option value="Off">Off</option>
+                  <option value="1024">1024</option>
+                  <option value="2048" selected>2048</option>
+                  <option value="4096">4096</option>
+                </select>
+              </label>
+              <label class="tl-inline-label" title="Shadow Softness (0 sharp to 1 feathered)">
+                Softness
+                <input type="number" id="shadow-softness-input" class="tl-num-input" min="0" max="1" step="0.05" value="0.5" style="width:50px" />
+              </label>
+              <label class="tl-inline-label" title="Shadow Bias (-0.01 to 0.01)">
+                Bias
+                <input type="number" id="shadow-bias-input" class="tl-num-input" min="-0.01" max="0.01" step="0.0001" value="-0.0005" style="width:64px" />
+              </label>
+              <label class="tl-inline-label" title="Shadow Normal Bias (0 to 0.2)">
+                Normal Bias
+                <input type="number" id="shadow-normal-bias-input" class="tl-num-input" min="0" max="0.2" step="0.005" value="0.02" style="width:54px" />
+              </label>
+              <span style="width:1px;height:14px;background:rgba(255,255,255,0.14);margin:0 4px"></span>
+              <span style="font-weight:700;font-size:10px;color:#fcd34d">Bloom</span>
+              <label class="tl-inline-label" title="Enable HDR Bloom pass">
+                <input type="checkbox" id="bloom-enabled-chk" checked />
+                On
+              </label>
+              <label class="tl-inline-label" title="Bloom Threshold (0 to 4)">
+                Threshold
+                <input type="number" id="bloom-threshold-input" class="tl-num-input" min="0" max="4" step="0.05" value="1.25" style="width:48px" />
+              </label>
+              <label class="tl-inline-label" title="Bloom Strength (0 to 3)">
+                Strength
+                <input type="number" id="bloom-strength-input" class="tl-num-input" min="0" max="3" step="0.05" value="0.22" style="width:48px" />
+              </label>
+              <label class="tl-inline-label" title="Bloom Radius (0 to 1)">
+                Radius
+                <input type="number" id="bloom-radius-input" class="tl-num-input" min="0" max="1" step="0.01" value="0.4" style="width:48px" />
+              </label>
+              <span style="width:1px;height:14px;background:rgba(255,255,255,0.14);margin:0 4px"></span>
+              <span style="font-weight:700;font-size:10px;color:#86efac">Ambient Occlusion</span>
+              <label class="tl-inline-label" title="Enable Ambient Occlusion pass">
+                <input type="checkbox" id="ao-enabled-chk" checked />
+                On
+              </label>
+              <label class="tl-inline-label" title="AO Strength (0 to 2)">
+                Strength
+                <input type="number" id="ao-strength-input" class="tl-num-input" min="0" max="2" step="0.05" value="0.8" style="width:48px" />
+              </label>
+              <label class="tl-inline-label" title="AO Radius in studs (0 to 4)">
+                Radius
+                <input type="number" id="ao-radius-input" class="tl-num-input" min="0" max="4" step="0.1" value="1.0" style="width:48px" />
+              </label>
+              <span style="width:1px;height:14px;background:rgba(255,255,255,0.14);margin:0 4px"></span>
+              <span style="font-weight:700;font-size:10px;color:#c4b5fd">Environment</span>
+              <label class="tl-inline-label" title="Sky IBL Environment Intensity (0 to 3)">
+                Intensity
+                <input type="number" id="env-intensity-input" class="tl-num-input" min="0" max="3" step="0.05" value="1.0" style="width:48px" />
+              </label>
+            </div>
+            <div id="lights-panel-body" class="dock-list lights-grid"></div>
+          </div>
+
+          <!-- DOCK TAB: AUDIO -->
+          <div class="dock-pane" id="dock-audio">
+            <div class="tl-subbar">
+              <div class="tl-subbar-left">
+                <label class="tl-loop">
+                  <input type="checkbox" id="audio-duck-chk" checked /> Duck Music Under Voice
+                </label>
+                <label class="tl-inline-label">
+                  Duck To
+                  <input type="range" id="audio-duck-level" min="0.05" max="0.8" step="0.05" value="0.25" class="mini-range" />
+                  <span id="audio-duck-val">25%</span>
+                </label>
+              </div>
+              <div class="timeline-info">
+                Import .mp3 / .wav / .ogg · Mixed &amp; embedded into recorded file.
+              </div>
+            </div>
+            <div class="audio-tracks-grid" id="audio-tracks-container">
+              <!-- Rendered dynamically by JS -->
+            </div>
+            <input id="file-import-audio" type="file" accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg" style="display:none" />
+          </div>
+
+          <!-- DOCK TAB: CAPTIONS -->
+          <div class="dock-pane" id="dock-captions">
+            <div class="tl-subbar">
+              <div class="tl-subbar-left">
+                <input type="text" id="cap-word-input" class="tl-text-input short" placeholder="Word" />
+                <label class="tl-inline-label">
+                  In <input type="number" id="cap-in-input" class="tl-num-input" min="0" step="0.05" value="0" />s
+                </label>
+                <label class="tl-inline-label">
+                  Out <input type="number" id="cap-out-input" class="tl-num-input" min="0.05" step="0.05" value="0.45" />s
+                </label>
+                <button id="btn-add-caption" class="tl-btn accent">+ Add Word</button>
+              </div>
+              <div class="timeline-info">
+                Fixed style: Big white bold, black outline, 2/3 down frame.
+              </div>
+            </div>
+            <div id="captions-list" class="dock-list captions-grid"></div>
+            <div id="mouth-track-lane" class="mouth-track-lane" style="display:flex;gap:3px;flex-wrap:wrap;align-items:center;padding:4px 8px;border-top:1px solid rgba(255,255,255,0.08);min-height:22px;font-size:10px;color:#aeb4be;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Explorer + Properties -->
+      <aside class="panel panel-right">
+        <div class="explorer-pane">
+          <div class="panel-header">
+            <span>Explorer</span>
+            <span class="panel-sub">Workspace</span>
+          </div>
+          <div class="panel-body explorer-list" id="explorer-list"></div>
+        </div>
+
+        <div class="properties-pane">
+          <div class="panel-header">
+            <span>Properties</span>
+            <span class="panel-sub" id="prop-type">No Selection</span>
+          </div>
+          <div class="panel-body properties-body" id="properties-body">
+            <div class="empty-props">Click any Part, Rig, or Limb in the 3D Viewport or Explorer to edit its exact Stud dimensions &amp; properties.</div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="scale-keys-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;z-index:9999">
+    <div style="background:#242424;border:1px solid #444;border-radius:8px;padding:18px 20px;max-width:440px;color:#eee;box-shadow:0 12px 32px rgba(0,0,0,0.6)">
+      <div style="font-weight:700;font-size:14px;margin-bottom:8px;color:#fbbf24">Timeline Shorter Than Existing Keys</div>
+      <div id="scale-keys-msg" style="font-size:12px;color:#ddd;line-height:1.45;margin-bottom:10px"></div>
+      <div id="scale-keys-preview" style="font-size:11px;color:#f87171;background:#1a1515;border:1px solid #5c2b2b;border-radius:4px;padding:8px 10px;line-height:1.5;margin-bottom:14px;white-space:pre-line"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+        <button type="button" id="btn-scale-keys-cancel" class="tl-btn">Cancel (Keep Everything)</button>
+        <button type="button" id="btn-scale-range-export" class="tl-btn accent">Export Range Only</button>
+        <button type="button" id="btn-scale-keys-confirm" class="tl-btn danger">Scale All (Destructive)</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

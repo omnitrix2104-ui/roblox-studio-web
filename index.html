@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Roblox Studio Web — World &amp; Shorts Animator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='6' width='20' height='20' rx='4' transform='rotate(12 16 16)' fill='%2300a2ff' stroke='%2366ccff' stroke-width='2'/%3E%3C/svg%3E" />
-  <script type="module" crossorigin src="./assets/index-Kub2-POp.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-egm_CU2h.css">
+  <script type="module" crossorigin src="./assets/index-G6j9aKCc.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-8qqBBE8l.css">
 </head>
 <body>
   <div id="app">
@@ -207,6 +207,7 @@
             </label>
             <button class="action-btn danger" id="btn-delete-keyframe" title="Delete selected keyframe"><span>🗑 Delete Key</span></button>
             <button class="action-btn" id="btn-clear-keyframes" title="Clear all keyframes for selected object"><span>🧹 Clear Keys</span></button>
+            <span id="animator-limb-counter" class="badge-stud" style="align-self:center;margin-left:4px" title="Number of R6 limbs currently driven by the selected rig">Limbs: —</span>
           </div>
           <div class="group-label">Keyframe Timeline</div>
         </div>
@@ -462,6 +463,12 @@
             </div>
           </div>
 
+          <!-- Persistent Timeline Ruler & Scrubber (visible in EVERY dock tab) -->
+          <div class="persistent-ruler-bar" id="persistent-ruler-bar">
+            <div id="tl-ruler" class="tl-ruler"></div>
+            <input type="range" id="tl-scrubber" min="0" max="60" step="0.02" value="0" class="tl-scrubber" />
+          </div>
+
           <!-- DOCK TAB: TIMELINE -->
           <div class="dock-pane active" id="dock-timeline">
             <div class="tl-subbar">
@@ -497,8 +504,6 @@
             </div>
 
             <div class="timeline-track-wrap">
-              <div id="tl-ruler" class="tl-ruler"></div>
-              <input type="range" id="tl-scrubber" min="0" max="60" step="0.02" value="0" class="tl-scrubber" />
               <div id="tl-keyframes-bar" class="tl-keyframes-bar" title="Click a keyframe to select &amp; inspect it"></div>
               <div id="tl-shots-strip" class="tl-shots-strip" title="Shot cuts lane"></div>
             </div>
@@ -542,7 +547,7 @@
 
           <!-- DOCK TAB: SHOTS -->
           <div class="dock-pane" id="dock-shots">
-            <div class="tl-subbar">
+            <div class="tl-subbar" style="flex-wrap:wrap;gap:4px 8px">
               <div class="tl-subbar-left">
                 <input type="text" id="shot-new-name" class="tl-text-input" placeholder="Shot name (e.g. Wide Intro)" />
                 <button id="btn-save-shot" class="tl-btn accent">📷 Save Current Cam as Shot</button>
@@ -550,8 +555,21 @@
                   <input type="checkbox" id="shots-follow-chk" checked /> Auto-cut on Play
                 </label>
               </div>
-              <div class="timeline-info">
-                Recording plays saved shots in order (hard cuts or eased moves).
+              <div class="tl-subbar-left" style="flex-wrap:wrap;gap:4px">
+                <span class="tl-inline-label" title="Typed camera position (studs)">Pos
+                  <input type="number" id="shot-cam-px" class="tl-num-input" step="0.5" style="width:46px" placeholder="X" />
+                  <input type="number" id="shot-cam-py" class="tl-num-input" step="0.5" style="width:46px" placeholder="Y" />
+                  <input type="number" id="shot-cam-pz" class="tl-num-input" step="0.5" style="width:46px" placeholder="Z" />
+                </span>
+                <span class="tl-inline-label" title="Typed look-at target (studs)">Target
+                  <input type="number" id="shot-cam-tx" class="tl-num-input" step="0.5" style="width:46px" placeholder="X" />
+                  <input type="number" id="shot-cam-ty" class="tl-num-input" step="0.5" style="width:46px" placeholder="Y" />
+                  <input type="number" id="shot-cam-tz" class="tl-num-input" step="0.5" style="width:46px" placeholder="Z" />
+                </span>
+                <label class="tl-inline-label" title="Camera FOV (degrees)">FOV
+                  <input type="number" id="shot-cam-fov" class="tl-num-input" min="15" max="110" step="1" value="60" style="width:44px" />
+                </label>
+                <button type="button" id="btn-apply-typed-cam" class="tl-btn mini" title="Move camera to these exact coordinates">Apply</button>
               </div>
             </div>
             <div id="shots-list" class="dock-list"></div>
@@ -598,18 +616,18 @@
                 Moon
                 <input type="number" id="light-moon-intensity" class="tl-num-input" min="0" max="2" step="0.05" value="0.15" style="width:52px" />
               </label>
-              <label class="tl-inline-label" title="Linear Fog Density (0=off, default 0.15)">
+              <label class="tl-inline-label" title="Linear Fog Density (0=off, clear day 0.02)">
                 Fog
-                <input type="number" id="light-fog-density" class="tl-num-input" min="0" max="1" step="0.01" value="0.15" style="width:52px" />
+                <input type="number" id="light-fog-density" class="tl-num-input" min="0" max="1" step="0.01" value="0.02" style="width:52px" />
                 <input type="color" id="light-fog-color" value="#8cb8eb" title="Fog Colour (defaults to sky at current hour)" style="width:22px;height:18px;padding:0;border:none;background:none;cursor:pointer" />
               </label>
-              <label class="tl-inline-label" title="Linear Fog Start (10 to 200 studs)">
+              <label class="tl-inline-label" title="Linear Fog Start (10 to 250 studs)">
                 Start
-                <input type="number" id="light-fog-start" class="tl-num-input" min="10" max="200" step="5" value="40" style="width:52px" />
+                <input type="number" id="light-fog-start" class="tl-num-input" min="10" max="250" step="5" value="120" style="width:52px" />
               </label>
               <label class="tl-inline-label" title="Linear Fog End (40 to 500 studs)">
                 End
-                <input type="number" id="light-fog-end" class="tl-num-input" min="40" max="500" step="5" value="160" style="width:54px" />
+                <input type="number" id="light-fog-end" class="tl-num-input" min="40" max="500" step="5" value="420" style="width:54px" />
               </label>
               <label class="tl-inline-label" title="Viewport Preview Buffer Resolution (export stays 1080x1920)">
                 Render Resolution
@@ -653,11 +671,11 @@
               </label>
               <label class="tl-inline-label" title="Bloom Threshold (0 to 4)">
                 Threshold
-                <input type="number" id="bloom-threshold-input" class="tl-num-input" min="0" max="4" step="0.05" value="1.0" style="width:48px" />
+                <input type="number" id="bloom-threshold-input" class="tl-num-input" min="0" max="4" step="0.05" value="1.25" style="width:48px" />
               </label>
               <label class="tl-inline-label" title="Bloom Strength (0 to 3)">
                 Strength
-                <input type="number" id="bloom-strength-input" class="tl-num-input" min="0" max="3" step="0.05" value="0.6" style="width:48px" />
+                <input type="number" id="bloom-strength-input" class="tl-num-input" min="0" max="3" step="0.05" value="0.22" style="width:48px" />
               </label>
               <label class="tl-inline-label" title="Bloom Radius (0 to 1)">
                 Radius
@@ -757,12 +775,14 @@
   </div>
 
   <div id="scale-keys-modal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;z-index:9999">
-    <div style="background:#242424;border:1px solid #444;border-radius:8px;padding:18px 20px;max-width:380px;color:#eee;box-shadow:0 12px 32px rgba(0,0,0,0.6)">
-      <div style="font-weight:700;font-size:14px;margin-bottom:8px">Timeline Shorter Than Existing Keys</div>
-      <div id="scale-keys-msg" style="font-size:12px;color:#bbb;line-height:1.45;margin-bottom:14px"></div>
-      <div style="display:flex;justify-content:flex-end;gap:8px">
-        <button type="button" id="btn-scale-keys-cancel" class="tl-btn">Cancel</button>
-        <button type="button" id="btn-scale-keys-confirm" class="tl-btn accent">Scale Keys</button>
+    <div style="background:#242424;border:1px solid #444;border-radius:8px;padding:18px 20px;max-width:440px;color:#eee;box-shadow:0 12px 32px rgba(0,0,0,0.6)">
+      <div style="font-weight:700;font-size:14px;margin-bottom:8px;color:#fbbf24">Timeline Shorter Than Existing Keys</div>
+      <div id="scale-keys-msg" style="font-size:12px;color:#ddd;line-height:1.45;margin-bottom:10px"></div>
+      <div id="scale-keys-preview" style="font-size:11px;color:#f87171;background:#1a1515;border:1px solid #5c2b2b;border-radius:4px;padding:8px 10px;line-height:1.5;margin-bottom:14px;white-space:pre-line"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+        <button type="button" id="btn-scale-keys-cancel" class="tl-btn">Cancel (Keep Everything)</button>
+        <button type="button" id="btn-scale-range-export" class="tl-btn accent">Export Range Only</button>
+        <button type="button" id="btn-scale-keys-confirm" class="tl-btn danger">Scale All (Destructive)</button>
       </div>
     </div>
   </div>
